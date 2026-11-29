@@ -521,6 +521,7 @@ export default function App() {
         <ViajeDrawer
           viaje={selectedViaje}
           isAdmin={isAdmin}
+          empresas={empresas}
           onClose={() => setSelectedViaje(null)}
           onDone={() => fetchData({ refreshSelected: true })}
         />
@@ -3931,7 +3932,7 @@ function LiquidacionesView({ viajes, choferes, empresas, camiones }) {
   )
 }
 
-function ViajeDrawer({ viaje, isAdmin, onClose, onDone }) {
+function ViajeDrawer({ viaje, isAdmin, empresas, onClose, onDone }) {
   const [saving, setSaving] = useState('')
   const [gastoForm, setGastoForm] = useState({ tipo: 'PEAJE', monto: '', moneda: 'VES', tasaBcv: '', tasaFuente: '', tasaFecha: '', descripcion: '' })
   const [tasaBcv, setTasaBcv] = useState(null)
@@ -4341,6 +4342,7 @@ function ViajeDrawer({ viaje, isAdmin, onClose, onDone }) {
       {showRutaEditor && (
         <RutaEditorModal
           viaje={viaje}
+          empresas={empresas}
           onClose={() => setShowRutaEditor(false)}
           onSaved={async () => {
             setShowRutaEditor(false)
@@ -4389,7 +4391,7 @@ function ViajeDrawer({ viaje, isAdmin, onClose, onDone }) {
   )
 }
 
-function RutaEditorModal({ viaje, onClose, onSaved }) {
+function RutaEditorModal({ viaje, empresas, onClose, onSaved }) {
   const [paradas, setParadas] = useState(() => (viaje.paradas || []).map((parada) => ({
     ...parada,
     clientId: parada.id,
@@ -4398,9 +4400,19 @@ function RutaEditorModal({ viaje, onClose, onSaved }) {
   })))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const selectedEmpresa = (empresas || []).find((empresa) => empresa.id === viaje.empresaId)
+  const sedesActivas = (selectedEmpresa?.sedes || []).filter((sede) => sede.activo)
 
   const updateParada = (clientId, patch) => {
     setParadas((current) => current.map((parada) => (parada.clientId === clientId ? { ...parada, ...patch } : parada)))
+  }
+
+  const seleccionarSede = (clientId, sedeId) => {
+    const sede = sedesActivas.find((item) => item.id === sedeId)
+    updateParada(clientId, {
+      empresaSedeId: sedeId,
+      ...(sede ? { lugar: sede.nombre, ciudad: sede.ciudad } : {})
+    })
   }
 
   const addParada = () => {
@@ -4508,6 +4520,23 @@ function RutaEditorModal({ viaje, onClose, onSaved }) {
                   >
                     <X size={16} />
                   </button>
+                  {(parada.tipo === 'CARGA' || parada.tipo === 'DESCARGA') && viaje.empresaId && (
+                    <div className="lg:col-start-3 lg:col-span-4">
+                      <p className="mb-1 text-xs font-medium text-neutral-600">Punto de {parada.tipo === 'CARGA' ? 'carga' : 'descarga'} de {selectedEmpresa?.nombre || 'la empresa'}</p>
+                      <SearchableSelect
+                        value={parada.empresaSedeId || ''}
+                        options={sedesActivas.map((sede) => ({
+                          value: sede.id,
+                          label: `${sede.nombre} - ${sede.ciudad}`,
+                          keywords: sede.direccion || ''
+                        }))}
+                        onChange={(sedeId) => seleccionarSede(parada.clientId, sedeId)}
+                        disabled={sedesActivas.length === 0}
+                        placeholder={sedesActivas.length > 0 ? 'Buscar punto (opcional, tambien puedes escribir lugar y ciudad)' : 'Sin puntos registrados; completa lugar y ciudad'}
+                        allowClear
+                      />
+                    </div>
+                  )}
                 </div>
               )
             })}
