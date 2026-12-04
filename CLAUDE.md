@@ -367,7 +367,7 @@ Autoservicio del chofer (`/api/mi`, rol `CHOFER`, requiere `autenticar` + `soloC
 
 | Metodo y ruta | Funcion |
 |---|---|
-| `GET /api/mi/viaje` | Viaje(s) `EN_CURSO` del chofer autenticado, con paradas y sus reportes recientes |
+| `GET /api/mi/viaje` | Viaje(s) `EN_CURSO` del chofer autenticado (incluye los ya completados y no liquidados), con paradas y sus reportes recientes. La app los separa en "En curso" (por defecto) y "Por liquidar" con `grupoViajeChofer` en `App.jsx`: un viaje completo sigue en curso mientras tenga un control de combustible abierto, o hasta 3 dias si el chofer aun no marco "Regresamos / Disponible" |
 | `POST /api/mi/reportes` | Registra un reporte estructurado (botones, sin IA) para un viaje propio |
 | `POST /api/mi/viaje/:id/relacion-gastos` | Sube/resube la foto de relacion de gastos de un viaje propio, mientras no este liquidado |
 | `GET /api/mi/combustible` | Controles de combustible propios abiertos y unidades disponibles |
@@ -996,7 +996,7 @@ Para los vencimientos de documentos, la migracion esperada es `20261114120000_ad
 6. Usa "Exportar a Excel" con un rango corto, abre el archivo y confirma hojas, fechas en hora de Venezuela y montos. Con `OPERACIONES` confirma que no aparecen Gastos ni Liquidaciones.
 7. Elimina los documentos de prueba.
 
-Carga inicial de vencimientos desde la hoja de la oficina. El archivo JSON se genera a partir del Excel, contiene datos personales y se copia al VPS fuera del repositorio (por ejemplo `/root/vencimientos.json`, permisos `600`). El script solo simula mientras no reciba `--aplicar`: lee la base y lista que choferes (por nombre, o por `cedula` si la fila la trae) y unidades (por placa) coinciden, cuales no, y cuantos documentos crearia o cambiaria.
+Carga inicial de vencimientos desde la hoja de la oficina. El archivo JSON se genera a partir del Excel, contiene datos personales y se copia al VPS fuera del repositorio (por ejemplo `/root/vencimientos.json`, permisos `644`: el contenedor del backend corre sin privilegios y necesita leerlo; `/root` ya lo protege). No uses `--remove-orphans` ante el aviso de contenedores huerfanos: son Traccar y los proxies GPS, que viven en otro Compose. El script solo simula mientras no reciba `--aplicar`: lee la base y lista que choferes (por nombre, o por `cedula` si la fila la trae) y unidades (por placa) coinciden, cuales no, y cuantos documentos crearia o cambiaria.
 
 ```bash
 cd /opt/sanroman

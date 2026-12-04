@@ -4835,6 +4835,8 @@ function ChoferApp({ onLogout }) {
   const [reporteTexto, setReporteTexto] = useState('')
   const [disponibleAbierto, setDisponibleAbierto] = useState(null)
   const [fotosGastos, setFotosGastos] = useState({})
+  const [filtroViajes, setFiltroViajes] = useState('EN_CURSO')
+  const [cargadoAt, setCargadoAt] = useState(0)
 
   const cargar = useCallback(async () => {
     setLoading(true)
@@ -4847,6 +4849,7 @@ function ChoferApp({ onLogout }) {
       ])
       if (viajeResponse.status === 'fulfilled') {
         setData(viajeResponse.value.data?.data || { chofer: null, viajes: [] })
+        setCargadoAt(Date.now())
       } else {
         setError(viajeResponse.reason?.response?.data?.mensaje || 'No se pudo cargar tu viaje.')
       }
@@ -4916,6 +4919,17 @@ function ChoferApp({ onLogout }) {
     }
   }
 
+  // "Regresamos / Disponible" (LIBRE) cierra todos los viajes del chofer a la
+  // vez, pero el reporte queda en uno solo: se toma el mas reciente de todos.
+  const ultimoLibreAt = Math.max(0, ...data.viajes.flatMap((viaje) => (viaje.reportes || [])
+    .filter((reporte) => reporte.tipoReporte === 'LIBRE')
+    .map((reporte) => new Date(reporte.createdAt).getTime())))
+  const viajesPorGrupo = { EN_CURSO: [], POR_LIQUIDAR: [] }
+  data.viajes.forEach((viaje) => {
+    viajesPorGrupo[grupoViajeChofer(viaje, { controlesAbiertos: combustible.controlesAbiertos, ultimoLibreAt, ahora: cargadoAt })].push(viaje)
+  })
+  const viajesVisibles = viajesPorGrupo[filtroViajes]
+
   if (loading && !data.chofer) {
     return (
       <div className="grid min-h-screen place-items-center bg-stone-50">
@@ -4967,13 +4981,40 @@ function ChoferApp({ onLogout }) {
           </section>
         )}
 
+        {data.viajes.length > 0 && (
+          <div className="grid grid-cols-2 gap-1 rounded-md border border-neutral-200 bg-white p-1">
+            {[
+              ['EN_CURSO', 'En curso'],
+              ['POR_LIQUIDAR', 'Por liquidar'],
+            ].map(([valor, etiqueta]) => (
+              <button
+                key={valor}
+                type="button"
+                onClick={() => setFiltroViajes(valor)}
+                className={`flex h-10 items-center justify-center gap-2 rounded text-sm font-medium ${filtroViajes === valor ? 'bg-neutral-950 text-white' : 'text-neutral-600'}`}
+              >
+                {etiqueta}
+                <span className={`rounded-full px-1.5 py-0.5 text-[11px] font-semibold leading-none ${filtroViajes === valor ? 'bg-white/20 text-white' : 'bg-neutral-100 text-neutral-600'}`}>
+                  {viajesPorGrupo[valor].length}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+
         {!loading && data.viajes.length === 0 && (
           <div className="rounded-md border border-neutral-200 bg-white p-6 text-center text-sm text-neutral-500">
             No tienes un viaje asignado por ahora.
           </div>
         )}
 
-        {data.viajes.map((viaje) => {
+        {!loading && data.viajes.length > 0 && viajesVisibles.length === 0 && (
+          <div className="rounded-md border border-neutral-200 bg-white p-6 text-center text-sm text-neutral-500">
+            {filtroViajes === 'EN_CURSO' ? 'No tienes viajes en curso por ahora.' : 'No tienes viajes pendientes por liquidar.'}
+          </div>
+        )}
+
+        {viajesVisibles.map((viaje) => {
           const paradaActual = viaje.paradas.find((parada) => parada.estado !== 'COMPLETADA')
           const todasCompletas = viaje.paradas.length > 0 && viaje.paradas.every((parada) => parada.estado === 'COMPLETADA')
           const yaDisponible = viaje.reportes?.[0]?.tipoReporte === 'LIBRE'
@@ -5156,6 +5197,35 @@ function ChoferApp({ onLogout }) {
       </main>
     </div>
   )
+}
+
+// Un viaje terminado (todas las paradas completas) sigue "En curso" mientras
+// el chofer tenga algo pendiente en el: marcar "Regresamos / Disponible" con
+// la foto de relacion de gastos, o cerrar un control de combustible abierto.
+// Para no arrastrar viajes viejos sin esa marca (anteriores a la foto, o cuyo
+// reporte LIBRE ya se depuro), esa espera dura como maximo 3 dias desde que
+// se completo la ultima parada; despues pasa a "Por liquidar", donde las
+// mismas acciones siguen disponibles.
+const DIAS_ESPERA_CIERRE_CHOFER = 3
+
+function grupoViajeChofer(viaje, { controlesAbiertos = [], ultimoLibreAt = 0, ahora = 0 } = {}) {
+  const paradas = viaje.paradas || []
+  const todasCompletas = paradas.length > 0 && paradas.every((parada) => parada.estado === 'COMPLETADA')
+  if (!todasCompletas) return 'EN_CURSO'
+
+  const unidadIds = new Set([viaje.camion?.id, ...(viaje.unidades || []).map((unidad) => unidad.camion?.id)].filter(Boolean))
+  const tieneControlAbierto = controlesAbiertos.some((control) => (
+    control.viaje ? control.viaje.id === viaje.id : unidadIds.has(control.camion?.id)
+  ))
+  if (tieneControlAbierto) return 'EN_CURSO'
+
+  const terminadoAt = Math.max(0, ...paradas.map((parada) => new Date(parada.completadaAt || 0).getTime()))
+  // LIBRE completa las paradas un instante despues de guardar el reporte: margen de un minuto.
+  const marcoDisponible = Boolean(viaje.relacionGastosSubidaAt) || (ultimoLibreAt > 0 && terminadoAt <= ultimoLibreAt + 60 * 1000)
+  if (marcoDisponible) return 'POR_LIQUIDAR'
+
+  const reciente = terminadoAt > 0 && ahora - terminadoAt < DIAS_ESPERA_CIERRE_CHOFER * 24 * 60 * 60 * 1000
+  return reciente ? 'EN_CURSO' : 'POR_LIQUIDAR'
 }
 
 function ChoferCombustibleSection({ unidadesDisponibles, controlesAbiertos, onDone }) {

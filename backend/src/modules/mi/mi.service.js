@@ -39,6 +39,7 @@ const viajeChoferSelect = {
       fechaProgramada: true,
       cargarAlDescargar: true,
       llegadaAt: true,
+      completadaAt: true,
     },
   },
   reportes: {
