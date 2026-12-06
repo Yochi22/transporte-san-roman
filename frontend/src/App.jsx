@@ -10,7 +10,8 @@ import { MarcaVencimiento } from './components/DocumentoEstado.jsx'
 import { totalUrgentes } from './lib/documentos'
 import { api, SOCKET_URL } from './lib/api'
 import { alertOptions, confirmAction, notifyError, notifySuccess, notifyWarning, requestNumber } from './lib/alerts'
-import { comprimirImagen } from './lib/imagenes'
+import { CLASIFICACION_STYLES, UBICACIONES_DISPONIBLE, formatDate, formatStatus, labelReporte, paradaStyles } from './lib/formato'
+import { Banner, Field, StatusDot } from './components/Ui.jsx'
 import {
   AlertTriangle,
   Archive,
@@ -61,8 +62,6 @@ const createClientId = () => {
   return `tmp-${Date.now().toString(36)}-${randomPart}`
 }
 
-const UBICACIONES_DISPONIBLE = ['TSR1', 'TSR2', 'Estacionamiento Cagua']
-
 const tabs = [
   { id: 'monitor', label: 'Resumen', icon: LayoutDashboard },
   { id: 'viajes', label: 'Viajes', icon: Route },
@@ -78,12 +77,6 @@ const tabs = [
   { id: 'liquidaciones', label: 'Liquidaciones', icon: Calculator },
 ]
 
-const paradaStyles = {
-  PENDIENTE: 'border-neutral-200 bg-white text-neutral-500',
-  EN_CURSO: 'border-blue-300 bg-blue-50 text-blue-700',
-  COMPLETADA: 'border-emerald-300 bg-emerald-50 text-emerald-700',
-}
-
 const reporteStyles = {
   LLEGADA: 'bg-sky-50 text-sky-700',
   CARGANDO: 'bg-blue-50 text-blue-700',
@@ -96,10 +89,10 @@ const reporteStyles = {
   OTRO: 'bg-neutral-100 text-neutral-600',
 }
 
-export default function App() {
-  const [isAuthenticated, setIsAuthenticated] = useState(false)
-  const [authChecking, setAuthChecking] = useState(true)
-  const [usuario, setUsuario] = useState(null)
+// Panel de staff (ADMIN, OPERACIONES, COMBUSTIBLE_TALLER). La sesion la
+// verifica Root.jsx; este modulo se descarga solo cuando el usuario no es chofer.
+export default function App({ usuario, onSesionCerrada }) {
+  const isAuthenticated = Boolean(usuario)
   const [activeTab, setActiveTab] = useState('monitor')
   const [menuOpen, setMenuOpen] = useState(false)
   const [selectedViaje, setSelectedViaje] = useState(null)
@@ -124,10 +117,9 @@ export default function App() {
   const [exportarAbierto, setExportarAbierto] = useState(false)
 
   const logout = useCallback(() => {
-    setIsAuthenticated(false)
-    setUsuario(null)
     setSelectedViaje(null)
-  }, [])
+    onSesionCerrada()
+  }, [onSesionCerrada])
 
   const confirmLogout = async () => {
     const result = await confirmAction('Cerrar sesión', 'Tendrás que ingresar nuevamente para acceder al panel.', 'Salir')
@@ -242,43 +234,6 @@ export default function App() {
   }, [abrirWhatsappQr])
 
   useEffect(() => {
-    let mounted = true
-    localStorage.removeItem('token')
-
-    // Un 429 o una caida momentanea del backend no significan "sin sesion":
-    // se reintenta antes de mandar al usuario al login (si no, pierde la
-    // sesion valida y al intentar entrar vuelve a chocar con el mismo limite).
-    let reintento = null
-    const verificarSesion = (intentos = 0) => {
-      api.get('/auth/perfil')
-        .then((response) => {
-          if (!mounted) return
-          setUsuario(response.data?.data || null)
-          setIsAuthenticated(true)
-          setAuthChecking(false)
-        })
-        .catch((err) => {
-          if (!mounted) return
-          const status = err.response?.status
-          const transitorio = status === 429 || status >= 500 || !status
-          if (transitorio && intentos < 3) {
-            const espera = status === 429 ? 15000 : 4000
-            reintento = setTimeout(() => verificarSesion(intentos + 1), espera)
-            return
-          }
-          setIsAuthenticated(false)
-          setAuthChecking(false)
-        })
-    }
-    verificarSesion()
-
-    return () => {
-      mounted = false
-      clearTimeout(reintento)
-    }
-  }, [])
-
-  useEffect(() => {
     if (!isAuthenticated || usuario?.rol === 'CHOFER') return
 
     const initialRefresh = setTimeout(() => fetchData(), 0)
@@ -357,22 +312,6 @@ export default function App() {
   }, [isAdmin, isCombustibleTaller])
 
   const effectiveTab = isCombustibleTaller && !['combustible', 'taller', 'recursos'].includes(activeTab) ? 'combustible' : activeTab
-
-  if (authChecking) {
-    return (
-      <div className="grid min-h-screen place-items-center bg-stone-50">
-        <RefreshCw className="animate-spin text-neutral-500" size={24} />
-      </div>
-    )
-  }
-
-  if (!isAuthenticated) {
-    return <Login onLogin={(nextUsuario) => { setUsuario(nextUsuario); setIsAuthenticated(true) }} />
-  }
-
-  if (usuario?.rol === 'CHOFER') {
-    return <ChoferApp onLogout={confirmLogout} />
-  }
 
   return (
     <div className="min-h-screen bg-stone-50 text-neutral-950">
@@ -3026,13 +2965,6 @@ function TallerView({ camiones, onDone }) {
   )
 }
 
-const CLASIFICACION_STYLES = {
-  OPTIMO: 'bg-emerald-50 text-emerald-700',
-  DEFICIENTE: 'bg-amber-50 text-amber-700',
-  CRITICO: 'bg-red-50 text-red-700',
-  REVISAR: 'bg-purple-50 text-purple-700',
-}
-
 function CombustibleView({ camiones, choferes, viajesActivos, controlesAbiertos, isAdmin, onDone }) {
   const [subTab, setSubTab] = useState('activos')
   const subTabs = [
@@ -4762,646 +4694,6 @@ function UsuariosView({ currentUser }) {
   )
 }
 
-function Login({ onLogin }) {
-  const [email, setEmail] = useState('admin@sanroman.com')
-  const [password, setPassword] = useState('')
-  const [showPassword, setShowPassword] = useState(false)
-  const [error, setError] = useState('')
-  const [loading, setLoading] = useState(false)
-
-  const submit = async (event) => {
-    event.preventDefault()
-    setLoading(true)
-    setError('')
-    try {
-      const res = await api.post('/auth/login', { email, password })
-      const usuario = res.data?.data?.usuario
-      if (!usuario) throw new Error('Usuario no recibido')
-      await notifySuccess('Bienvenido', 'Sesion iniciada correctamente.')
-      onLogin(usuario)
-    } catch {
-      setError('Credenciales invalidas.')
-      await notifyError('Correo o clave incorrectos.')
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  return (
-    <div className="grid min-h-screen place-items-center bg-stone-50 px-4">
-      <form onSubmit={submit} className="w-full max-w-sm rounded-md border border-neutral-200 bg-white p-6 shadow-sm sm:p-7">
-        <div className="mb-6 flex items-center gap-3">
-          <div className="grid h-11 w-11 place-items-center rounded-md bg-neutral-950 text-white">
-            <img src={logo} alt="Transporte San Román" className="h-11 w-16 rounded-md object-cover" />
-          </div>
-          <div>
-            <h1 className="text-base font-semibold">San Román</h1>
-            <p className="text-xs text-neutral-500">Panel operativo</p>
-          </div>
-        </div>
-        <div className="space-y-3">
-          <Field label="Correo o cedula">
-            <input value={email} onChange={(event) => setEmail(event.target.value)} className="input" autoComplete="username" />
-          </Field>
-          <Field label="Clave">
-            <div className="relative">
-              <input value={password} onChange={(event) => setPassword(event.target.value)} className="input pr-11" type={showPassword ? 'text' : 'password'} autoComplete="current-password" />
-              <button type="button" onClick={() => setShowPassword((value) => !value)} className="absolute right-1 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-md text-neutral-500 hover:bg-neutral-100">
-                {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-              </button>
-            </div>
-          </Field>
-          {error && <p className="text-[13px] text-red-600">{error}</p>}
-          <button disabled={loading} className="btn-primary w-full">
-            <LockIcon />
-            {loading ? 'Entrando' : 'Entrar'}
-          </button>
-        </div>
-      </form>
-    </div>
-  )
-}
-
-function ChoferApp({ onLogout }) {
-  const [data, setData] = useState({ chofer: null, viajes: [] })
-  const [combustible, setCombustible] = useState({ controlesAbiertos: [], unidadesDisponibles: [] })
-  const [historicoCombustible, setHistoricoCombustible] = useState([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-  const [enviando, setEnviando] = useState('')
-  const [novedadAbierta, setNovedadAbierta] = useState(null)
-  const [novedadTexto, setNovedadTexto] = useState('')
-  const [reporteAbierto, setReporteAbierto] = useState(null)
-  const [reporteTexto, setReporteTexto] = useState('')
-  const [disponibleAbierto, setDisponibleAbierto] = useState(null)
-  const [fotosGastos, setFotosGastos] = useState({})
-  const [filtroViajes, setFiltroViajes] = useState('EN_CURSO')
-  const [cargadoAt, setCargadoAt] = useState(0)
-
-  const cargar = useCallback(async () => {
-    setLoading(true)
-    setError('')
-    try {
-      const [viajeResponse, combustibleResponse, historicoResponse] = await Promise.allSettled([
-        api.get('/mi/viaje'),
-        api.get('/mi/combustible'),
-        api.get('/mi/combustible/historico', { params: { pageSize: 10 } }),
-      ])
-      if (viajeResponse.status === 'fulfilled') {
-        setData(viajeResponse.value.data?.data || { chofer: null, viajes: [] })
-        setCargadoAt(Date.now())
-      } else {
-        setError(viajeResponse.reason?.response?.data?.mensaje || 'No se pudo cargar tu viaje.')
-      }
-      if (combustibleResponse.status === 'fulfilled') {
-        setCombustible(combustibleResponse.value.data?.data || { controlesAbiertos: [], unidadesDisponibles: [] })
-      }
-      if (historicoResponse.status === 'fulfilled') {
-        setHistoricoCombustible(historicoResponse.value.data?.data?.items || [])
-      }
-    } finally {
-      setLoading(false)
-    }
-  }, [])
-
-  useEffect(() => { cargar() }, [cargar])
-
-  const enviarReporte = async (viajeId, payload) => {
-    const clave = viajeId + payload.tipoReporte
-    setEnviando(clave)
-    try {
-      await api.post('/mi/reportes', { viajeId, ...payload })
-      await notifySuccess('Reporte enviado', 'Operaciones ya puede verlo en el panel.')
-      setNovedadAbierta(null)
-      setNovedadTexto('')
-      setReporteAbierto(null)
-      setReporteTexto('')
-      setDisponibleAbierto(null)
-      await cargar()
-    } catch (err) {
-      await notifyError(err.response?.data?.mensaje || 'No se pudo enviar el reporte.')
-    } finally {
-      setEnviando('')
-    }
-  }
-
-  // Al volver disponible, exige la foto de la relacion de gastos (si todavia
-  // no se subio para este viaje): se comprime en el telefono antes de
-  // enviarla, el chofer no tiene que hacer nada por su cuenta.
-  const marcarDisponible = async (viaje, ubicacion) => {
-    const clave = viaje.id + 'LIBRE'
-    const yaSubida = Boolean(viaje.relacionGastosSubidaAt)
-    const archivo = fotosGastos[viaje.id]
-    if (!yaSubida && !archivo) {
-      await notifyError('Adjunta la foto de la relacion de gastos antes de marcarte disponible.')
-      return
-    }
-    setEnviando(clave)
-    try {
-      if (!yaSubida) {
-        const comprimida = await comprimirImagen(archivo)
-        const formData = new FormData()
-        formData.append('imagen', comprimida, 'relacion-gastos.jpg')
-        await api.post(`/mi/viaje/${viaje.id}/relacion-gastos`, formData)
-      }
-      await api.post('/mi/reportes', { viajeId: viaje.id, tipoReporte: 'LIBRE', ubicacion })
-      await notifySuccess('Reporte enviado', 'Operaciones ya puede verlo en el panel.')
-      setDisponibleAbierto(null)
-      setFotosGastos((prev) => { const siguiente = { ...prev }; delete siguiente[viaje.id]; return siguiente })
-      await cargar()
-    } catch (err) {
-      const mensaje = err.response?.status === 413
-        ? 'La foto supera el limite permitido. Intenta tomarla nuevamente con menor resolucion.'
-        : err.response?.data?.mensaje || err.message || 'No se pudo enviar el reporte.'
-      await notifyError(mensaje)
-    } finally {
-      setEnviando('')
-    }
-  }
-
-  // "Regresamos / Disponible" (LIBRE) cierra todos los viajes del chofer a la
-  // vez, pero el reporte queda en uno solo: se toma el mas reciente de todos.
-  const ultimoLibreAt = Math.max(0, ...data.viajes.flatMap((viaje) => (viaje.reportes || [])
-    .filter((reporte) => reporte.tipoReporte === 'LIBRE')
-    .map((reporte) => new Date(reporte.createdAt).getTime())))
-  const viajesPorGrupo = { EN_CURSO: [], POR_LIQUIDAR: [] }
-  data.viajes.forEach((viaje) => {
-    viajesPorGrupo[grupoViajeChofer(viaje, { controlesAbiertos: combustible.controlesAbiertos, ultimoLibreAt, ahora: cargadoAt })].push(viaje)
-  })
-  const viajesVisibles = viajesPorGrupo[filtroViajes]
-
-  if (loading && !data.chofer) {
-    return (
-      <div className="grid min-h-screen place-items-center bg-stone-50">
-        <RefreshCw className="animate-spin text-neutral-500" size={24} />
-      </div>
-    )
-  }
-
-  return (
-    <div className="min-h-screen bg-stone-50 text-neutral-950">
-      <header className="sticky top-0 z-10 border-b border-neutral-200 bg-white px-4 py-3">
-        <div className="flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <p className="truncate text-sm font-semibold">{data.chofer?.nombre || 'Chofer'}</p>
-            <p className="truncate text-xs text-neutral-500">{data.chofer?.ubicacionActual || 'Sin ubicacion'}</p>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <button type="button" onClick={cargar} className="grid h-10 w-10 place-items-center rounded-md border border-neutral-200 text-neutral-600">
-              <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
-            </button>
-            <button type="button" onClick={onLogout} className="grid h-10 w-10 place-items-center rounded-md border border-neutral-200 text-red-600">
-              <LogOut size={16} />
-            </button>
-          </div>
-        </div>
-      </header>
-
-      <main className="mx-auto max-w-lg space-y-4 px-4 py-4">
-        {error && <Banner tone="danger" icon={AlertTriangle} text={error} />}
-
-        {historicoCombustible.length > 0 && (
-          <section className="rounded-md border border-neutral-200 bg-white p-4">
-            <p className="flex items-center gap-1.5 text-xs font-semibold text-neutral-600"><Fuel size={14} /> Tu rendimiento de combustible</p>
-            <div className="mt-2 divide-y divide-neutral-100">
-              {historicoCombustible.map((control) => (
-                <div key={control.id} className="flex items-center justify-between gap-2 py-2 text-sm">
-                  <div className="min-w-0">
-                    <p className="truncate font-medium">{control.camion?.placa}</p>
-                    <p className="truncate text-xs text-neutral-500">
-                      {formatDate(control.cerradoAt)} · {control.rendimientoKmLitro != null ? `${control.rendimientoKmLitro.toFixed(2)} km/L` : 'Sin rendimiento'}
-                    </p>
-                  </div>
-                  {control.clasificacion && (
-                    <span className={`shrink-0 rounded-md px-2 py-1 text-xs font-medium ${CLASIFICACION_STYLES[control.clasificacion] || ''}`}>{formatStatus(control.clasificacion)}</span>
-                  )}
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
-
-        {data.viajes.length > 0 && (
-          <div className="grid grid-cols-2 gap-1 rounded-md border border-neutral-200 bg-white p-1">
-            {[
-              ['EN_CURSO', 'En curso'],
-              ['POR_LIQUIDAR', 'Por liquidar'],
-            ].map(([valor, etiqueta]) => (
-              <button
-                key={valor}
-                type="button"
-                onClick={() => setFiltroViajes(valor)}
-                className={`flex h-10 items-center justify-center gap-2 rounded text-sm font-medium ${filtroViajes === valor ? 'bg-neutral-950 text-white' : 'text-neutral-600'}`}
-              >
-                {etiqueta}
-                <span className={`rounded-full px-1.5 py-0.5 text-[11px] font-semibold leading-none ${filtroViajes === valor ? 'bg-white/20 text-white' : 'bg-neutral-100 text-neutral-600'}`}>
-                  {viajesPorGrupo[valor].length}
-                </span>
-              </button>
-            ))}
-          </div>
-        )}
-
-        {!loading && data.viajes.length === 0 && (
-          <div className="rounded-md border border-neutral-200 bg-white p-6 text-center text-sm text-neutral-500">
-            No tienes un viaje asignado por ahora.
-          </div>
-        )}
-
-        {!loading && data.viajes.length > 0 && viajesVisibles.length === 0 && (
-          <div className="rounded-md border border-neutral-200 bg-white p-6 text-center text-sm text-neutral-500">
-            {filtroViajes === 'EN_CURSO' ? 'No tienes viajes en curso por ahora.' : 'No tienes viajes pendientes por liquidar.'}
-          </div>
-        )}
-
-        {viajesVisibles.map((viaje) => {
-          const paradaActual = viaje.paradas.find((parada) => parada.estado !== 'COMPLETADA')
-          const todasCompletas = viaje.paradas.length > 0 && viaje.paradas.every((parada) => parada.estado === 'COMPLETADA')
-          const yaDisponible = viaje.reportes?.[0]?.tipoReporte === 'LIBRE'
-          const unidades = (viaje.unidades || []).map((unidad) => unidad.camion?.placa).filter(Boolean).join(' + ') || viaje.camion?.placa || 'Sin unidad'
-          const bloqueado = Boolean(enviando)
-
-          return (
-            <section key={viaje.id} className="space-y-3 rounded-md border border-neutral-200 bg-white p-4">
-              <div>
-                <p className="text-xs font-medium uppercase text-neutral-400">{viaje.codigo}</p>
-                <p className="text-sm font-semibold">{viaje.empresa?.nombre || 'Sin empresa'}</p>
-                <p className="text-xs text-neutral-500">Unidad: {unidades}</p>
-              </div>
-
-              <div className="space-y-1.5">
-                {viaje.paradas.map((parada) => (
-                  <div key={parada.id} className={`flex items-center gap-2 rounded-md border px-3 py-2 text-sm ${paradaStyles[parada.estado] || paradaStyles.PENDIENTE}`}>
-                    <StatusDot estado={parada.estado === 'COMPLETADA' ? 'COMPLETADO' : parada.estado === 'EN_CURSO' ? 'EN_CURSO' : ''} />
-                    <span className="min-w-0 flex-1 truncate">
-                      {parada.oculta
-                        ? 'Siguiente etapa - se revela al completar la actual'
-                        : `${formatStatus(parada.tipo)} - ${parada.lugar}, ${parada.ciudad}`}
-                      {parada.llegadaAt && !parada.oculta && (
-                        <span className="ml-1 font-normal text-neutral-500">(llego {formatDate(parada.llegadaAt)})</span>
-                      )}
-                    </span>
-                  </div>
-                ))}
-              </div>
-
-              {yaDisponible ? (
-                <p className="rounded-md bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-700">
-                  Marcaste disponible para este viaje. Gracias.
-                </p>
-              ) : (
-                <div className="flex flex-wrap gap-2">
-                  {todasCompletas && (
-                    <p className="w-full rounded-md bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-700">
-                      Carga y descarga completas. Si ya volviste a la sede o quedaste disponible en otro lugar, confirmalo abajo.
-                    </p>
-                  )}
-                  {paradaActual && !paradaActual.oculta && !paradaActual.llegadaAt && (
-                    <button type="button" disabled={bloqueado} onClick={() => enviarReporte(viaje.id, { tipoReporte: 'LLEGADA', paradaId: paradaActual.id, ubicacion: `${paradaActual.lugar}, ${paradaActual.ciudad}` })} className="btn-primary">Llegue al sitio</button>
-                  )}
-                  {paradaActual?.tipo === 'CARGA' && (
-                    <>
-                      <button type="button" disabled={bloqueado} onClick={() => enviarReporte(viaje.id, { tipoReporte: 'CARGANDO', paradaId: paradaActual.id, estadoParada: 'EN_CURSO', ubicacion: `${paradaActual.lugar}, ${paradaActual.ciudad}` })} className="btn-secondary">Cargando</button>
-                      <button type="button" disabled={bloqueado} onClick={() => enviarReporte(viaje.id, { tipoReporte: 'CARGANDO', paradaId: paradaActual.id, estadoParada: 'COMPLETADA', ubicacion: `${paradaActual.lugar}, ${paradaActual.ciudad}` })} className="btn-primary">Carga lista</button>
-                    </>
-                  )}
-                  {paradaActual?.tipo === 'DESCARGA' && (
-                    <>
-                      <button type="button" disabled={bloqueado} onClick={() => enviarReporte(viaje.id, { tipoReporte: 'DESCARGADO', paradaId: paradaActual.id, estadoParada: 'EN_CURSO', ubicacion: `${paradaActual.lugar}, ${paradaActual.ciudad}` })} className="btn-secondary">Descargando</button>
-                      <button type="button" disabled={bloqueado} onClick={() => enviarReporte(viaje.id, { tipoReporte: 'DESCARGADO', paradaId: paradaActual.id, estadoParada: 'COMPLETADA', ubicacion: `${paradaActual.lugar}, ${paradaActual.ciudad}` })} className="btn-primary">Descarga lista</button>
-                    </>
-                  )}
-                  <button type="button" disabled={bloqueado} onClick={() => enviarReporte(viaje.id, { tipoReporte: 'ESPERANDO_INSTRUCCIONES' })} className="btn-secondary">Esperando instrucciones</button>
-                  <button type="button" disabled={bloqueado} onClick={() => setReporteAbierto(reporteAbierto === viaje.id ? null : viaje.id)} className="btn-secondary">
-                    <Send size={16} />
-                    Escribir reporte
-                  </button>
-                  <button type="button" disabled={bloqueado} onClick={() => setNovedadAbierta(novedadAbierta === viaje.id ? null : viaje.id)} className="btn-secondary">
-                    <AlertTriangle size={16} />
-                    Novedad
-                  </button>
-                  <button type="button" disabled={bloqueado} onClick={() => setDisponibleAbierto(disponibleAbierto === viaje.id ? null : viaje.id)} className="btn-secondary">
-                    Regresamos / Disponible
-                  </button>
-                </div>
-              )}
-
-              {reporteAbierto === viaje.id && (
-                <div className="space-y-2 rounded-md border border-neutral-200 bg-stone-50 p-3">
-                  <textarea
-                    value={reporteTexto}
-                    onChange={(event) => setReporteTexto(event.target.value)}
-                    placeholder="Escribe lo que quieras reportar (ubicacion, estado del viaje, lo que sea)"
-                    className="input min-h-20"
-                  />
-                  <div className="flex justify-end gap-2">
-                    <button type="button" onClick={() => setReporteAbierto(null)} className="btn-secondary">Cancelar</button>
-                    <button
-                      type="button"
-                      disabled={!reporteTexto.trim() || bloqueado}
-                      onClick={() => enviarReporte(viaje.id, { tipoReporte: 'OTRO', mensaje: reporteTexto })}
-                      className="btn-primary"
-                    >
-                      Enviar reporte
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {novedadAbierta === viaje.id && (
-                <div className="space-y-2 rounded-md border border-amber-200 bg-amber-50 p-3">
-                  <textarea
-                    value={novedadTexto}
-                    onChange={(event) => setNovedadTexto(event.target.value)}
-                    placeholder="Describe la novedad"
-                    className="input min-h-20"
-                  />
-                  <div className="flex justify-end gap-2">
-                    <button type="button" onClick={() => setNovedadAbierta(null)} className="btn-secondary">Cancelar</button>
-                    <button
-                      type="button"
-                      disabled={!novedadTexto.trim() || bloqueado}
-                      onClick={() => enviarReporte(viaje.id, { tipoReporte: 'NOVEDAD', mensaje: novedadTexto })}
-                      className="btn-primary"
-                    >
-                      Enviar novedad
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {disponibleAbierto === viaje.id && (
-                <div className="space-y-3 rounded-md border border-neutral-200 bg-stone-50 p-3">
-                  <div>
-                    <p className="text-xs font-medium text-neutral-600">Foto de la relacion de gastos</p>
-                    {viaje.relacionGastosSubidaAt ? (
-                      <p className="mt-1 text-xs text-emerald-600">Ya subiste la foto de este viaje.</p>
-                    ) : (
-                      <>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          capture="environment"
-                          onChange={(event) => setFotosGastos((prev) => ({ ...prev, [viaje.id]: event.target.files?.[0] || null }))}
-                          className="mt-1 block w-full text-xs"
-                        />
-                        {fotosGastos[viaje.id] && <p className="mt-1 text-xs text-neutral-500">Foto lista, se sube al confirmar.</p>}
-                      </>
-                    )}
-                  </div>
-                  <div>
-                    <p className="text-xs font-medium text-neutral-600">Donde quedaron disponibles</p>
-                    <div className="mt-1 grid gap-2 sm:grid-cols-3">
-                      {UBICACIONES_DISPONIBLE.map((ubicacion) => (
-                        <button
-                          key={ubicacion}
-                          type="button"
-                          disabled={bloqueado || (!viaje.relacionGastosSubidaAt && !fotosGastos[viaje.id])}
-                          onClick={() => marcarDisponible(viaje, ubicacion)}
-                          className="btn-primary justify-center"
-                        >
-                          {ubicacion}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="flex justify-end">
-                    <button type="button" onClick={() => setDisponibleAbierto(null)} className="btn-secondary">Cancelar</button>
-                  </div>
-                </div>
-              )}
-
-              <ChoferCombustibleSection
-                viaje={viaje}
-                unidadesDisponibles={combustible.unidadesDisponibles.filter((unidad) => unidad.viajeId === viaje.id)}
-                controlesAbiertos={combustible.controlesAbiertos.filter((control) => control.viaje?.id === viaje.id || combustible.unidadesDisponibles.some((u) => u.viajeId === viaje.id && u.id === control.camion?.id))}
-                onDone={cargar}
-              />
-
-              {viaje.reportes?.length > 0 && (
-                <details className="text-xs text-neutral-500">
-                  <summary className="cursor-pointer select-none font-medium text-neutral-600">Tus ultimos reportes</summary>
-                  <ul className="mt-2 space-y-1">
-                    {viaje.reportes.map((reporte) => (
-                      <li key={reporte.id} className="flex items-center justify-between gap-2 border-b border-neutral-100 py-1 last:border-b-0">
-                        <span className="truncate">{labelReporte(reporte.tipoReporte)}{reporte.ubicacion ? ` - ${reporte.ubicacion}` : ''}</span>
-                        <span className="shrink-0 text-neutral-400">{formatDate(reporte.createdAt)}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </details>
-              )}
-            </section>
-          )
-        })}
-      </main>
-    </div>
-  )
-}
-
-// Un viaje terminado (todas las paradas completas) sigue "En curso" mientras
-// el chofer tenga algo pendiente en el: marcar "Regresamos / Disponible" con
-// la foto de relacion de gastos, o cerrar un control de combustible abierto.
-// Para no arrastrar viajes viejos sin esa marca (anteriores a la foto, o cuyo
-// reporte LIBRE ya se depuro), esa espera dura como maximo 3 dias desde que
-// se completo la ultima parada; despues pasa a "Por liquidar", donde las
-// mismas acciones siguen disponibles.
-const DIAS_ESPERA_CIERRE_CHOFER = 3
-
-function grupoViajeChofer(viaje, { controlesAbiertos = [], ultimoLibreAt = 0, ahora = 0 } = {}) {
-  const paradas = viaje.paradas || []
-  const todasCompletas = paradas.length > 0 && paradas.every((parada) => parada.estado === 'COMPLETADA')
-  if (!todasCompletas) return 'EN_CURSO'
-
-  const unidadIds = new Set([viaje.camion?.id, ...(viaje.unidades || []).map((unidad) => unidad.camion?.id)].filter(Boolean))
-  const tieneControlAbierto = controlesAbiertos.some((control) => (
-    control.viaje ? control.viaje.id === viaje.id : unidadIds.has(control.camion?.id)
-  ))
-  if (tieneControlAbierto) return 'EN_CURSO'
-
-  const terminadoAt = Math.max(0, ...paradas.map((parada) => new Date(parada.completadaAt || 0).getTime()))
-  // LIBRE completa las paradas un instante despues de guardar el reporte: margen de un minuto.
-  const marcoDisponible = Boolean(viaje.relacionGastosSubidaAt) || (ultimoLibreAt > 0 && terminadoAt <= ultimoLibreAt + 60 * 1000)
-  if (marcoDisponible) return 'POR_LIQUIDAR'
-
-  const reciente = terminadoAt > 0 && ahora - terminadoAt < DIAS_ESPERA_CIERRE_CHOFER * 24 * 60 * 60 * 1000
-  return reciente ? 'EN_CURSO' : 'POR_LIQUIDAR'
-}
-
-function ChoferCombustibleSection({ unidadesDisponibles, controlesAbiertos, onDone }) {
-  const [unidadAbierta, setUnidadAbierta] = useState(null)
-  const [odometroInicial, setOdometroInicial] = useState('')
-  const [lecturas, setLecturas] = useState({})
-  const [saving, setSaving] = useState(false)
-  const [eventoAbierto, setEventoAbierto] = useState(null)
-  const [tipoEvento, setTipoEvento] = useState('RECARGA_ESTACION')
-  const [litrosEvento, setLitrosEvento] = useState('')
-  const [cierreAbierto, setCierreAbierto] = useState(null)
-  const [odometroFinal, setOdometroFinal] = useState('')
-  const [lecturasFinales, setLecturasFinales] = useState({})
-
-  if (unidadesDisponibles.length === 0) return null
-
-  const abrir = async (unidad, event) => {
-    event.preventDefault()
-    setSaving(true)
-    try {
-      const { data } = await api.post('/mi/combustible/controles', {
-        camionId: unidad.id,
-        odometroInicial: Number(odometroInicial),
-        lecturas: unidad.tanques.filter((tanque) => tanque.requiereVarilla !== false).map((tanque) => ({ numero: tanque.numero, alturaCm: Number(lecturas[tanque.numero] || 0) })),
-      })
-      setUnidadAbierta(null)
-      setOdometroInicial('')
-      setLecturas({})
-      const advertencia = data?.data?.advertenciaNivel
-      if (advertencia) {
-        await notifyWarning('Nivel de combustible inesperado', advertencia.mensaje)
-      } else {
-        await notifySuccess('Control de combustible abierto')
-      }
-      onDone()
-    } catch (err) {
-      await notifyError(err.response?.data?.mensaje || 'No se pudo abrir el control de combustible.')
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const registrarEvento = async (control, event) => {
-    event.preventDefault()
-    setSaving(true)
-    try {
-      await api.post(`/mi/combustible/controles/${control.id}/eventos`, { tipo: tipoEvento, litros: Number(litrosEvento) })
-      setEventoAbierto(null)
-      setLitrosEvento('')
-      await notifySuccess('Evento de combustible registrado')
-      onDone()
-    } catch (err) {
-      await notifyError(err.response?.data?.mensaje || 'No se pudo registrar el evento.')
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const cerrar = async (control, event) => {
-    event.preventDefault()
-    setSaving(true)
-    try {
-      const unidad = unidadesDisponibles.find((u) => u.id === control.camion?.id)
-      await api.post(`/mi/combustible/controles/${control.id}/cerrar`, {
-        odometroFinal: Number(odometroFinal),
-        lecturas: (unidad?.tanques || []).filter((tanque) => tanque.requiereVarilla !== false).map((tanque) => ({ numero: tanque.numero, alturaCm: Number(lecturasFinales[tanque.numero] || 0) })),
-      })
-      setCierreAbierto(null)
-      setOdometroFinal('')
-      setLecturasFinales({})
-      await notifySuccess('Control de combustible cerrado')
-      onDone()
-    } catch (err) {
-      await notifyError(err.response?.data?.mensaje || 'No se pudo cerrar el control de combustible.')
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  return (
-    <div className="space-y-2 rounded-md border border-neutral-200 bg-white p-3">
-      <p className="flex items-center gap-1.5 text-xs font-semibold text-neutral-600"><Fuel size={14} /> Combustible</p>
-
-      {unidadesDisponibles.map((unidad) => {
-        const control = controlesAbiertos.find((c) => c.camion?.id === unidad.id)
-
-        if (!control) {
-          return (
-            <div key={unidad.id} className="space-y-2">
-              {unidadAbierta !== unidad.id ? (
-                <button type="button" onClick={() => setUnidadAbierta(unidad.id)} className="btn-secondary w-full justify-center">
-                  Registrar combustible - {unidad.placa}
-                </button>
-              ) : (
-                <form onSubmit={(event) => abrir(unidad, event)} className="space-y-2 rounded-md border border-neutral-200 bg-stone-50 p-3">
-                  <p className="text-xs font-medium text-neutral-600">Lectura inicial - {unidad.placa}</p>
-                  <input required type="number" min="0" placeholder="Odometro (km)" value={odometroInicial} onChange={(event) => setOdometroInicial(event.target.value)} className="input" />
-                  {unidad.tanques.map((tanque) => tanque.requiereVarilla === false ? (
-                    <p key={tanque.numero} className="text-xs text-neutral-500">Tanque {tanque.numero}: sin varilla, se asume lleno ({tanque.capacidadLitros} L).</p>
-                  ) : (
-                    <input
-                      key={tanque.numero}
-                      required
-                      type="number"
-                      min="0"
-                      step="0.1"
-                      placeholder={`Tanque ${tanque.numero} - varilla (cm)`}
-                      value={lecturas[tanque.numero] || ''}
-                      onChange={(event) => setLecturas((prev) => ({ ...prev, [tanque.numero]: event.target.value }))}
-                      className="input"
-                    />
-                  ))}
-                  <div className="flex justify-end gap-2">
-                    <button type="button" onClick={() => setUnidadAbierta(null)} className="btn-secondary">Cancelar</button>
-                    <button disabled={saving} className="btn-primary">{saving ? 'Guardando' : 'Abrir'}</button>
-                  </div>
-                </form>
-              )}
-            </div>
-          )
-        }
-
-        return (
-          <div key={unidad.id} className="space-y-2 rounded-md border border-neutral-200 bg-stone-50 p-3">
-            <p className="text-xs font-medium text-neutral-600">{unidad.placa} - control abierto ({control.eventos?.length || 0} eventos)</p>
-            <div className="flex flex-wrap gap-2">
-              <button type="button" onClick={() => setEventoAbierto(eventoAbierto === control.id ? null : control.id)} className="btn-secondary">Registrar recarga</button>
-              <button type="button" onClick={() => setCierreAbierto(cierreAbierto === control.id ? null : control.id)} className="btn-secondary">Cerrar control</button>
-            </div>
-
-            {eventoAbierto === control.id && (
-              <form onSubmit={(event) => registrarEvento(control, event)} className="space-y-2 rounded-md border border-neutral-200 bg-white p-3">
-                <select value={tipoEvento} onChange={(event) => setTipoEvento(event.target.value)} className="input">
-                  <option value="RECARGA_ESTACION">Recarga en estacion</option>
-                  <option value="RECARGA_TRANSPORTE">Recarga en el transporte</option>
-                </select>
-                <input required type="number" min="0" step="0.1" placeholder="Litros" value={litrosEvento} onChange={(event) => setLitrosEvento(event.target.value)} className="input" />
-                <div className="flex justify-end gap-2">
-                  <button type="button" onClick={() => setEventoAbierto(null)} className="btn-secondary">Cancelar</button>
-                  <button disabled={saving} className="btn-primary">{saving ? 'Guardando' : 'Registrar'}</button>
-                </div>
-              </form>
-            )}
-
-            {cierreAbierto === control.id && (
-              <form onSubmit={(event) => cerrar(control, event)} className="space-y-2 rounded-md border border-neutral-200 bg-white p-3">
-                <p className="text-xs font-medium text-neutral-600">Lectura final</p>
-                <input required type="number" min="0" placeholder="Odometro final (km)" value={odometroFinal} onChange={(event) => setOdometroFinal(event.target.value)} className="input" />
-                {unidad.tanques.map((tanque) => tanque.requiereVarilla === false ? (
-                  <p key={tanque.numero} className="text-xs text-neutral-500">Tanque {tanque.numero}: sin varilla, se asume lleno ({tanque.capacidadLitros} L).</p>
-                ) : (
-                  <input
-                    key={tanque.numero}
-                    required
-                    type="number"
-                    min="0"
-                    step="0.1"
-                    placeholder={`Tanque ${tanque.numero} - varilla (cm)`}
-                    value={lecturasFinales[tanque.numero] || ''}
-                    onChange={(event) => setLecturasFinales((prev) => ({ ...prev, [tanque.numero]: event.target.value }))}
-                    className="input"
-                  />
-                ))}
-                <div className="flex justify-end gap-2">
-                  <button type="button" onClick={() => setCierreAbierto(null)} className="btn-secondary">Cancelar</button>
-                  <button disabled={saving} className="btn-primary">{saving ? 'Guardando' : 'Cerrar control'}</button>
-                </div>
-              </form>
-            )}
-          </div>
-        )
-      })}
-    </div>
-  )
-}
-
 function Metric({ title, value, icon: Icon, tone = 'neutral', onClick, active = false }) {
   const tones = {
     neutral: 'bg-neutral-950 text-white',
@@ -5539,15 +4831,6 @@ function SearchableSelect({
   )
 }
 
-function Field({ label, children }) {
-  return (
-    <label className="block">
-      <span className="mb-1 block text-xs font-medium text-neutral-500">{label}</span>
-      {children}
-    </label>
-  )
-}
-
 function InfoBlock({ label, value }) {
   return (
     <div className="min-w-0">
@@ -5591,19 +4874,6 @@ function SectionTitle({ title, subtitle }) {
   )
 }
 
-function Banner({ icon: Icon, text, tone }) {
-  const className = tone === 'danger'
-    ? 'border-red-200 bg-red-50 text-red-700'
-    : 'border-neutral-200 bg-white text-neutral-600'
-
-  return (
-    <div className={`mb-4 flex items-center gap-2 rounded-md border px-3 py-2 text-[13px] ${className}`}>
-      <Icon size={16} />
-      {text}
-    </div>
-  )
-}
-
 function Empty({ text }) {
   return <div className="px-4 py-8 text-center text-[13px] text-neutral-500">{text}</div>
 }
@@ -5614,15 +4884,6 @@ function ParadaPill({ parada }) {
       <span className="font-medium">{parada.tipo}</span>  -  {parada.ciudad}
     </div>
   )
-}
-
-function StatusDot({ estado }) {
-  const color = estado === 'COMPLETADO' ? 'bg-emerald-500' : estado === 'EN_CURSO' ? 'bg-blue-500' : 'bg-neutral-400'
-  return <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${color}`} />
-}
-
-function LockIcon() {
-  return <ClipboardList size={16} />
 }
 
 function labelRetornableTipo(value) {
@@ -6050,21 +5311,12 @@ function usd(value) {
   return `USD ${Number(value || 0).toFixed(2)}`
 }
 
-function formatDate(value) {
-  if (!value) return ''
-  return new Date(value).toLocaleString('es-VE', { dateStyle: 'short', timeStyle: 'short' })
-}
-
 function toDateTimeLocal(value) {
   if (!value) return ''
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return ''
   date.setMinutes(date.getMinutes() - date.getTimezoneOffset())
   return date.toISOString().slice(0, 16)
-}
-
-function formatStatus(value) {
-  return value ? String(value).replace(/_/g, ' ') : ''
 }
 
 function resourceStatusClass(value) {
@@ -6079,17 +5331,6 @@ function resourceStatusClass(value) {
   if (key === 'pernocta') return 'bg-indigo-50 text-indigo-700'
   if (key === 'en ruta') return 'bg-neutral-100 text-neutral-700'
   return 'bg-neutral-100 text-neutral-700'
-}
-
-function labelReporte(tipo) {
-  const labels = {
-    LLEGADA: 'Llegada',
-    ESPERANDO_INSTRUCCIONES: 'Esperando',
-    EN_PERNOCTA: 'Pernocta',
-    EN_RUTA: 'En ruta',
-    NOVEDAD: 'Novedad',
-  }
-  return labels[tipo] || formatStatus(tipo)
 }
 
 function pageTitle(tab) {

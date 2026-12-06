@@ -75,8 +75,11 @@ Entrada: `backend/src/server.js`. Al arrancar valida el entorno, crea HTTP/Socke
 
 - React 19, Vite 8 y Tailwind CSS.
 - Lucide, SweetAlert2, Leaflet y jsPDF.
-- Aplicacion principal en `frontend/src/App.jsx`.
+- Entrada en `frontend/src/Root.jsx`: verifica la sesion, muestra el login y descarga por separado (`React.lazy`) el panel de staff (`frontend/src/App.jsx`) o la app del chofer (`frontend/src/chofer/ChoferApp.jsx`). Un chofer nunca descarga el panel ni Socket.IO. No vuelvas a importar `App.jsx` desde `Root.jsx`, `Login.jsx` ni `chofer/`: lo compartido va en `lib/formato.js` y `components/Ui.jsx`.
 - Axios en `frontend/src/lib/api.js`.
+- Compatibilidad con telefonos viejos (`frontend/vite.config.js`): sintaxis ES2018 para Chrome 70+ y Safari 12+ (iPhone con iOS 12), colores con respaldo hex, y una copia de los estilos sin `@layer` (`dist/estilos-compat.css`, la genera el plugin `estilos-sin-capas`) que solo cargan Chrome < 99 y Safari < 15.4. No subas esos objetivos sin confirmar que la flota de telefonos lo soporta.
+- `frontend/public/arranque.js` se carga antes que la app, en JavaScript antiguo a proposito: agrega APIs faltantes (`Promise.allSettled`, `Object.hasOwn`, `Array.prototype.at`, etc.), detecta navegadores sin `@layer` y, si la app no abre (archivo que no descarga, error de sintaxis o mas de 25 s), muestra un aviso con "Reintentar" y "Borrar datos guardados y reintentar" en vez de una pantalla en blanco. Debe seguir siendo un archivo externo: la CSP no permite scripts en linea.
+- `frontend/public/sw.js` (service worker): la pagina va a la red pero usa la copia guardada si no responde en 4 s; `/assets/` (con hash) se sirve desde el telefono; `/api`, `/socket.io`, `/whatsapp-qr` y `/tiles` nunca se guardan. Al cambiar su logica, sube `VERSION` para que el telefono descarte las caches viejas.
 
 Usa `/api` y el mismo origen para Socket.IO. No usa actualmente el SDK de Supabase ni Supabase Realtime. Refresca por carga API, eventos Socket.IO y polling del panel cada 30 segundos.
 
@@ -241,6 +244,15 @@ Compatibilidad de empresas: `Viaje.empresaId` y `Parada.empresaSedeId` son nulla
 - El rango es obligatorio, se interpreta en dias de Venezuela y no puede superar 366 dias. Cada hoja se limita a 5000 filas y avisa si quedo truncada.
 - Criterio de fecha por hoja: viajes por fecha de agendamiento, liquidaciones por fecha de liquidacion, gastos por fecha de registro, combustible por fecha de cierre del control (y recargas por fecha del evento), taller por fecha de ingreso. Vencimientos no usa el rango: es la foto actual.
 
+### App del chofer sin senal
+
+- La app abre al instante con lo ultimo guardado en el telefono (`localStorage`, `frontend/src/chofer/sinConexion.js`) y despues actualiza. Un chofer que ya inicio sesion entra aunque no haya senal; el servidor sigue validando la cookie y un 401 lo devuelve al login.
+- Si no hay senal o una solicitud no responde en 15 s, los reportes de botones (llegada, cargando, carga/descarga lista, esperando instrucciones, novedad, reporte escrito) se guardan en una cola en el telefono con su hora real, se reflejan en pantalla y se envian solos, en orden, al volver la senal (evento `online`, cada 30 s o con "Reintentar ahora"). Si hay cola, los reportes nuevos van detras para no desordenar el viaje.
+- Un reporte de la cola que el servidor rechaza (4xx, por ejemplo viaje ya cerrado) se descarta y se le muestra al chofer; uno que falla por red, 429 o 5xx se reintenta.
+- Necesitan senal y no se encolan: "Regresamos / Disponible" (sube la foto de la relacion de gastos) y las acciones de combustible.
+- Al cerrar sesion se borran los datos del chofer en el telefono, avisando si quedan reportes sin enviar.
+- Riesgo conocido: si un reporte llego al servidor pero la respuesta se perdio, el reintento lo duplica (no hay identificador de idempotencia). Para estados de parada es inocuo; un reporte de novedad podria verse dos veces.
+
 ### Retornables
 
 - No pertenecen permanentemente a chofer o unidad.
@@ -368,7 +380,7 @@ Autoservicio del chofer (`/api/mi`, rol `CHOFER`, requiere `autenticar` + `soloC
 | Metodo y ruta | Funcion |
 |---|---|
 | `GET /api/mi/viaje` | Viaje(s) `EN_CURSO` del chofer autenticado (incluye los ya completados y no liquidados), con paradas y sus reportes recientes. La app los separa en "En curso" (por defecto) y "Por liquidar" con `grupoViajeChofer` en `App.jsx`: un viaje completo sigue en curso mientras tenga un control de combustible abierto, o hasta 3 dias si el chofer aun no marco "Regresamos / Disponible" |
-| `POST /api/mi/reportes` | Registra un reporte estructurado (botones, sin IA) para un viaje propio |
+| `POST /api/mi/reportes` | Registra un reporte estructurado (botones, sin IA) para un viaje propio. Acepta `ocurridoAt` (ISO) para reportes guardados sin senal: se usa como hora del reporte, de la llegada y de la parada si esta entre las ultimas 72 horas, no es futura y no es anterior al viaje; si no, se usa la hora del servidor |
 | `POST /api/mi/viaje/:id/relacion-gastos` | Sube/resube la foto de relacion de gastos de un viaje propio, mientras no este liquidado |
 | `GET /api/mi/combustible` | Controles de combustible propios abiertos y unidades disponibles |
 | `POST /api/mi/combustible/controles` | Abre un control de combustible para una unidad de su viaje activo |

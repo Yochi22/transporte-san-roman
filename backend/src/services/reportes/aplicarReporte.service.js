@@ -20,6 +20,9 @@ const aplicarReporteChofer = async ({
   procesadoPorIa = null,
   origen = 'WHATSAPP',
   socketIO = null,
+  // Momento real del reporte. La app del chofer lo envia cuando el reporte se
+  // guardo sin senal y se manda despues; WhatsApp siempre usa la hora actual.
+  fecha = new Date(),
 }) => {
   const paradaValida = paradaId ? viaje.paradas.find((p) => p.id === paradaId) : null
   const paradaIdFinal = paradaValida ? paradaValida.id : null
@@ -31,7 +34,7 @@ const aplicarReporteChofer = async ({
         where: { id: paradaIdFinal },
         data: {
           estado: estadoParadaFinal,
-          completadaAt: estadoParadaFinal === 'COMPLETADA' ? new Date() : undefined,
+          completadaAt: estadoParadaFinal === 'COMPLETADA' ? fecha : undefined,
         },
       })
     }
@@ -45,12 +48,13 @@ const aplicarReporteChofer = async ({
     if (tipoReporte === 'LLEGADA' && paradaIdFinal) {
       await tx.parada.updateMany({
         where: { id: paradaIdFinal, llegadaAt: null },
-        data: { llegadaAt: new Date() },
+        data: { llegadaAt: fecha },
       })
     }
 
     const reporte = await tx.reporteChofer.create({
       data: {
+        createdAt: fecha,
         viajeId: viaje.id,
         choferId: chofer.id,
         paradaId: paradaIdFinal,
@@ -70,7 +74,7 @@ const aplicarReporteChofer = async ({
       if (paradasPendientes === 0) {
         await tx.viaje.update({
           where: { id: viaje.id },
-          data: { estadoLogistico: 'EN_CURSO', fechaCierre: new Date() },
+          data: { estadoLogistico: 'EN_CURSO', fechaCierre: fecha },
         })
         viajesCompletados = [viaje.id]
       }
@@ -84,11 +88,11 @@ const aplicarReporteChofer = async ({
       const ids = viajesChofer.map((v) => v.id)
       await tx.parada.updateMany({
         where: { viajeId: { in: ids }, estado: { not: 'COMPLETADA' } },
-        data: { estado: 'COMPLETADA', completadaAt: new Date() },
+        data: { estado: 'COMPLETADA', completadaAt: fecha },
       })
       await tx.viaje.updateMany({
         where: { id: { in: ids } },
-        data: { estadoLogistico: 'EN_CURSO', fechaCierre: new Date() },
+        data: { estadoLogistico: 'EN_CURSO', fechaCierre: fecha },
       })
       viajesCompletados = ids
     }
@@ -101,14 +105,14 @@ const aplicarReporteChofer = async ({
     if (viajesActualizados.length > 0 && viajesActualizados.every((v) => v.paradas.every((p) => p.estado === 'COMPLETADA'))) {
       await tx.viaje.updateMany({
         where: { id: { in: viajesActualizados.map((v) => v.id) } },
-        data: { estadoLogistico: 'EN_CURSO', fechaCierre: new Date() },
+        data: { estadoLogistico: 'EN_CURSO', fechaCierre: fecha },
       })
       viajesCompletados = [...new Set([...viajesCompletados, ...viajesActualizados.map((v) => v.id)])]
     }
 
     const dataChofer = {
       ubicacionActual: ubicacion || chofer.ubicacionActual,
-      ultimoReporteAt: new Date(),
+      ultimoReporteAt: fecha,
     }
     const [viajesChoferRestantes, viajesCamionRestantes] = await Promise.all([
       tx.viaje.count({ where: { choferId: chofer.id, estadoLogistico: 'EN_CURSO', ...tieneTrabajoLogisticoPendienteWhere } }),

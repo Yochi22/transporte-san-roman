@@ -91,12 +91,33 @@ const obtenerMiViaje = async (choferId) => {
   }
 }
 
-const registrarReporte = async ({ choferId, viajeId, paradaId, tipoReporte, estadoParada, ubicacion, mensaje }, socketIO) => {
+// Un reporte guardado sin senal en el telefono llega despues con la hora en
+// que el chofer lo hizo. Se acepta hasta 72 horas atras y nunca en el futuro
+// ni antes de agendado el viaje; fuera de eso se usa la hora del servidor.
+const MAX_HORAS_REPORTE_DIFERIDO = 72
+const resolverFechaReporte = (ocurridoAt, viaje) => {
+  const ahora = new Date()
+  if (typeof ocurridoAt !== 'string' || !ocurridoAt) return ahora
+  const fecha = new Date(ocurridoAt)
+  if (Number.isNaN(fecha.getTime())) return ahora
+  if (fecha > ahora) return ahora
+  if (ahora - fecha > MAX_HORAS_REPORTE_DIFERIDO * 60 * 60 * 1000) return ahora
+  if (viaje?.createdAt && fecha < viaje.createdAt) return new Date(viaje.createdAt)
+  return fecha
+}
+
+const registrarReporte = async ({ choferId, viajeId, paradaId, tipoReporte, estadoParada, ubicacion, mensaje, ocurridoAt }, socketIO) => {
   if (!TIPOS_VALIDOS.has(tipoReporte)) {
     throw { status: 400, message: 'Tipo de reporte invalido' }
   }
   if (typeof viajeId !== 'string' || !viajeId.trim()) {
     throw { status: 400, message: 'Viaje requerido' }
+  }
+  if (mensaje !== undefined && mensaje !== null && (typeof mensaje !== 'string' || mensaje.length > 2000)) {
+    throw { status: 400, message: 'El reporte es demasiado largo' }
+  }
+  if (ubicacion !== undefined && ubicacion !== null && (typeof ubicacion !== 'string' || ubicacion.length > 200)) {
+    throw { status: 400, message: 'Ubicacion invalida' }
   }
   if ((tipoReporte === 'NOVEDAD' || tipoReporte === 'OTRO') && !mensaje?.trim()) {
     throw { status: 400, message: 'Escribe el reporte' }
@@ -138,6 +159,7 @@ const registrarReporte = async ({ choferId, viajeId, paradaId, tipoReporte, esta
     || (tipoReporte === 'LIBRE' ? `Disponible: ${ubicacion.trim()}` : 'Reporte enviado desde la app')
 
   return aplicarReporteChofer({
+    fecha: resolverFechaReporte(ocurridoAt, viaje),
     chofer,
     viaje,
     paradaId: paradaIdFinal,
