@@ -1258,7 +1258,7 @@ No uses scripts `apply_*_migration.js` antiguos como primera opcion si Prisma Mi
 Requieren confirmacion explicita y backup:
 
 - `backend/scripts/reset_demo_data.js`, que borra operacion y exige `ALLOW_DEMO_RESET=true`.
-- `backend/scripts/reset_viajes.js`, que borra solo viajes y lo que cuelga de ellos (paradas, reportes, gastos, viaje-unidad, retornables y sus movimientos), desvincula todas las asignaciones `ChoferUnidad` (chofer-unidad regular), resetea choferes/camiones a `DISPONIBLE`/`Sede`, y conserva choferes, camiones, usuarios y empresas. Exige `ALLOW_TRIPS_RESET=true`.
+- `backend/scripts/reset_viajes.js`: limpieza para arrancar en produccion. Por defecto solo simula y lista lo que borraria; con `ALLOW_TRIPS_RESET=true` y `--aplicar` borra viajes, paradas, unidades por viaje, reportes/novedades, gastos y fotos de relacion de gastos (en disco), y deja choferes `DISPONIBLE` y unidades `DISPONIBLE` (o `EN_TALLER` si tienen un trabajo de taller abierto) en `--ubicacion` (por defecto `TSR1`). Conserva choferes, unidades, asignaciones chofer-unidad, usuarios, empresas, retornables (pierden el vinculo al viaje), taller, documentos, tanques y posicion GPS. Opcionales: `--combustible` (controles y eventos), `--recursos-prueba` (choferes `TEST-...` y unidades `TEST...` con todo lo suyo) y `--desvincular-unidades`. Correr siempre la simulacion y respaldar antes de aplicar.
 - `DELETE`, `TRUNCATE`, migracion destructiva o limpieza masiva.
 - Borrar `.whatsapp-auth` o `whatsapp_auth`.
 - Borrar el volumen `relacion_gastos` o archivos dentro de el a mano (la depuracion automatica ya se encarga; borrar manualmente antes de tiempo deja viajes sin su respaldo de pago).
