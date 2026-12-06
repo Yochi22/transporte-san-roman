@@ -11,13 +11,6 @@ const debugBytes = Math.max(8, Math.min(Number(process.env.DEBUG_BYTES || 48), 1
 
 let connectionId = 0
 
-// Cinco lineas por cada paquete de cada equipo, las 24 horas, llenaron el
-// disco del VPS (1 GB en semanas). El detalle por paquete solo se escribe
-// con DEBUG_HEX=true; conexiones, cierres y errores siempre se registran.
-const logPaquete = (mensaje) => {
-  if (debugHex) console.log(mensaje)
-}
-
 const label = (id, message) => `[${id}] ${message}`
 
 const previewAscii = (chunk) => chunk
@@ -61,26 +54,26 @@ const server = net.createServer((client) => {
   }
 
   client.on('data', (chunk) => {
-    logPaquete(label(id, `GPS -> ${chunk.length} bytes`))
+    console.log(label(id, `GPS -> ${chunk.length} bytes`))
     logPreview(id, 'GPS', chunk)
     if (!primary.destroyed) {
       primary.write(chunk)
-      logPaquete(label(id, `enviado a Traccar ${chunk.length} bytes`))
+      console.log(label(id, `enviado a Traccar ${chunk.length} bytes`))
     }
     if (!mirror.destroyed) {
       mirror.write(chunk)
-      logPaquete(label(id, `enviado a espejo ${chunk.length} bytes`))
+      console.log(label(id, `enviado a espejo ${chunk.length} bytes`))
     }
   })
 
   primary.on('data', (chunk) => {
-    logPaquete(label(id, `Traccar -> ${chunk.length} bytes`))
+    console.log(label(id, `Traccar -> ${chunk.length} bytes`))
     logPreview(id, 'Traccar', chunk)
     if (responseSource === 'primary' && !client.destroyed) client.write(chunk)
   })
 
   mirror.on('data', (chunk) => {
-    logPaquete(label(id, `espejo -> ${chunk.length} bytes`))
+    console.log(label(id, `espejo -> ${chunk.length} bytes`))
     logPreview(id, 'espejo', chunk)
     if (responseSource === 'mirror' && !client.destroyed) client.write(chunk)
   })

@@ -1,16 +1,7 @@
-# Docker guarda todo lo que imprime cada contenedor y nunca lo recorta: sin
-# este limite los logs llenan el disco del VPS. Maximo 3 archivos de 10 MB.
-x-logging: &logging
-  driver: json-file
-  options:
-    max-size: "10m"
-    max-file: "3"
-
 services:
   traccar:
     image: traccar/traccar:latest
     restart: unless-stopped
-    logging: *logging
     volumes:
       - ./traccar/conf/traccar.xml:/opt/traccar/conf/traccar.xml:ro
       - traccar_logs:/opt/traccar/logs
@@ -22,7 +13,6 @@ services:
   tcp-tee-baanool:
     image: node:20-alpine
     restart: unless-stopped
-    logging: *logging
     depends_on:
       - traccar
     working_dir: /app
@@ -42,7 +32,6 @@ services:
   tcp-tee-sinotrack:
     image: node:20-alpine
     restart: unless-stopped
-    logging: *logging
     depends_on:
       - traccar
     working_dir: /app
@@ -64,7 +53,6 @@ services:
   traccar-nginx:
     image: nginx:1.27-alpine
     restart: unless-stopped
-    logging: *logging
     depends_on:
       - traccar
     volumes:

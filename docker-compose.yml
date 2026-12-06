@@ -1,17 +1,8 @@
-# Docker guarda todo lo que imprime cada contenedor y nunca lo recorta: sin
-# este limite los logs llenan el disco del VPS. Maximo 3 archivos de 10 MB.
-x-logging: &logging
-  driver: json-file
-  options:
-    max-size: "10m"
-    max-file: "3"
-
 services:
   backend:
     build:
       context: ./backend
     restart: unless-stopped
-    logging: *logging
     env_file:
       - ./backend/.env
     environment:
@@ -34,7 +25,6 @@ services:
     build:
       context: ./frontend
     restart: unless-stopped
-    logging: *logging
     depends_on:
       backend:
         condition: service_healthy
@@ -44,7 +34,6 @@ services:
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
-    logging: *logging
     depends_on:
       - frontend
     ports:
