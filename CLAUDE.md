@@ -1164,6 +1164,18 @@ No guardes backups en Git. No son validos hasta restaurarlos en entorno aislado.
 
 ## 17. Diagnostico
 
+### Disco del VPS lleno
+
+El disco es de 20 GB y no guarda la base operacional (esta en Supabase). Lo que lo llena es Docker: la cache de compilacion crece en cada `docker compose build` (llego a 10 GB) y los logs de contenedores. Medir sin borrar:
+
+```bash
+df -h / && docker system df
+docker system df -v | sed -n '/VOLUME NAME/,/^$/p'
+```
+
+Limpieza segura (no toca contenedores en uso ni volumenes): `docker builder prune -f` y `docker image prune -f`. Conviene hacerla despues de cada despliegue. Nunca `docker system prune --volumes` ni `docker volume prune`: borrarian la sesion de WhatsApp, Traccar y las fotos de relacion de gastos. El proxy GPS solo escribe el detalle por paquete con `DEBUG_HEX=true`.
+
+
 ```bash
 docker compose ps
 docker compose logs --tail=200 backend frontend
@@ -1299,7 +1311,7 @@ Requieren confirmacion explicita y backup:
 - Documentos historicos contradicen partes de la implementacion.
 - Hay mojibake en codigo/documentacion.
 - Falta backup/restore automatizado y probado.
-- Falta monitoreo externo, alertas y rotacion formal de logs.
+- Falta monitoreo externo y alertas (por ejemplo, de disco lleno). Los logs de Docker ya tienen tope (`x-logging` en ambos Compose: 3 archivos de 10 MB por contenedor), pero los logs propios de Traccar (`traccar_logs`) y su historial de posiciones (`traccar_data`, H2) siguen creciendo sin limite.
 
 Esta lista orienta decisiones; no autoriza un refactor total durante una tarea acotada.
 
