@@ -203,6 +203,7 @@ Compatibilidad de empresas: `Viaje.empresaId` y `Parada.empresaSedeId` son nulla
 
 - Los viajes nuevos requieren una empresa activa. Los viajes historicos sin empresa siguen siendo consultables y pueden filtrarse con `empresaId=sin_empresa`.
 - Requieren entre 2 y 50 paradas; cada una necesita tipo, lugar y ciudad validos.
+- La hora programada de una carga llega del panel sin zona horaria (`datetime-local`) y el backend la interpreta como hora de Venezuela (`parsearFechaHoraCaracas` en `backend/src/utils/fechasCaracas.js`). No uses `new Date(texto)` directo con horas escritas por operadores: el servidor corre en UTC y las corre 4 horas. Los viajes agendados antes de este arreglo se corrigen una sola vez con `backend/scripts/corregir_horas_programadas.js`.
 - Se despachan unidades activas y libres (sin otro viaje `EN_CURSO`, sin estar `EN_TALLER`). Por defecto son las asignadas al chofer en `ChoferUnidad`, pero el agendamiento permite agregar una unidad "prestada" que no es la asignacion regular de ese chofer (por ejemplo, la unidad de otro chofer que ese dia no viaja). Prestar una unidad no modifica `ChoferUnidad`; solo queda registrada en `ViajeUnidad` para ese viaje.
 - Un viaje nuevo, su chofer y sus unidades pasan a `EN_CURSO`/`EN_RUTA`.
 - Continuar un viaje agrega un tramo solo si sigue pendiente de liquidacion, todas las paradas estan completas y conserva exactamente las mismas unidades y empresa. Un viaje historico sin empresa debe adoptar una empresa activa al continuarse.

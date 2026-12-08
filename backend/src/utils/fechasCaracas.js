@@ -26,4 +26,18 @@ const diasEntre = (desde, hasta) => Math.round((hasta.getTime() - desde.getTime(
 const inicioDiaCaracas = (fecha) => new Date(fecha.getTime() + DESFASE_CARACAS_MS)
 const finDiaCaracas = (fecha) => new Date(fecha.getTime() + DESFASE_CARACAS_MS + MS_POR_DIA - 1)
 
-module.exports = { parsearFecha, formatearFecha, hoyCaracas, sumarDias, diasEntre, inicioDiaCaracas, finDiaCaracas }
+// Fecha y hora escritas por un operador. El campo datetime-local del panel
+// envia la hora sin zona ('2026-12-08T10:00'); el servidor corre en UTC y,
+// sin esto, guardaba las 10:00 UTC (las 06:00 en Venezuela). Una hora sin
+// zona se interpreta siempre como hora de Venezuela; si trae zona (Z o
+// +/-hh:mm) se respeta tal cual.
+const SIN_ZONA = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?$/
+const parsearFechaHoraCaracas = (valor) => {
+  if (valor instanceof Date) return Number.isNaN(valor.getTime()) ? null : valor
+  if (typeof valor !== 'string' || !valor.trim()) return null
+  const texto = valor.trim()
+  const fecha = new Date(SIN_ZONA.test(texto) ? `${texto}-04:00` : texto)
+  return Number.isNaN(fecha.getTime()) ? null : fecha
+}
+
+module.exports = { parsearFecha, formatearFecha, hoyCaracas, sumarDias, diasEntre, inicioDiaCaracas, finDiaCaracas, parsearFechaHoraCaracas }

@@ -2,6 +2,7 @@ const prisma = require('../../config/database')
 const { generarCodigoViaje } = require('../../utils/generarCodigo')
 const { choferPanelSelect, camionPanelSelect, reportePanelSelect } = require('../../utils/prismaSelects')
 const { construirRangoPeriodo } = require('../../utils/rangoFechas')
+const { parsearFechaHoraCaracas } = require('../../utils/fechasCaracas')
 const { eliminarArchivo } = require('../../utils/almacenamientoRelacionGastos')
 
 const DIAS_RETENCION_REPORTES = Math.max(1, Number(process.env.DIAS_RETENCION_REPORTES) || 5)
@@ -58,8 +59,8 @@ const validarParadas = (paradas) => {
     if (lugar.length > 160 || ciudad.length > 100) {
       throw { status: 400, message: 'Lugar o ciudad demasiado largo' }
     }
-    const fechaProgramada = parada.fechaProgramada ? new Date(parada.fechaProgramada) : null
-    if (fechaProgramada && Number.isNaN(fechaProgramada.getTime())) {
+    const fechaProgramada = parada.fechaProgramada ? parsearFechaHoraCaracas(parada.fechaProgramada) : null
+    if (parada.fechaProgramada && !fechaProgramada) {
       throw { status: 400, message: 'Fecha programada invalida' }
     }
     const empresaSedeId = (tipo === 'CARGA' || tipo === 'DESCARGA') && typeof parada.empresaSedeId === 'string' && parada.empresaSedeId.trim()
