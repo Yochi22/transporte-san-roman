@@ -1,6 +1,7 @@
-import { Component, Suspense, lazy, useCallback, useEffect, useState } from 'react'
+import { Component, Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import Login from './components/Login.jsx'
 import { api } from './lib/api'
+import { notifyWarning } from './lib/alerts'
 import { borrarUsuarioLocal, esErrorDeRed, guardarUsuarioLocal, leerUsuarioLocal } from './lib/almacenLocal'
 
 // El panel de staff y la app del chofer se descargan por separado: un chofer
@@ -54,12 +55,25 @@ export default function Root() {
       : { verificando: true, usuario: null }
   })
 
+  const loginAtRef = useRef(0)
+
   const cerrarSesion = useCallback(() => {
     borrarUsuarioLocal()
     setEstado({ verificando: false, usuario: null })
+    // Si la sesion se pierde apenas entro, el navegador no guardo la cookie
+    // de sesion (cookies bloqueadas, modo incognito o navegador dentro de
+    // otra app). Se explica en vez de devolverlo al login sin decir nada.
+    if (loginAtRef.current && Date.now() - loginAtRef.current < 60000) {
+      loginAtRef.current = 0
+      notifyWarning(
+        'Tu navegador no guardo la sesion',
+        'La clave es correcta, pero este navegador no permite guardar la sesion. Abre la pagina en Chrome o Safari (no desde WhatsApp ni en modo incognito) y revisa que las cookies esten permitidas.'
+      )
+    }
   }, [])
 
   const iniciarSesion = useCallback((usuario) => {
+    loginAtRef.current = Date.now()
     guardarUsuarioLocal(usuario)
     setEstado({ verificando: false, usuario })
   }, [])
