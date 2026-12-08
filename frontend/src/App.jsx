@@ -79,6 +79,7 @@ const tabs = [
 
 const reporteStyles = {
   LLEGADA: 'bg-sky-50 text-sky-700',
+  ESPERANDO_DOCUMENTOS: 'bg-violet-50 text-violet-700',
   CARGANDO: 'bg-blue-50 text-blue-700',
   EN_RUTA: 'bg-neutral-100 text-neutral-700',
   DESCARGADO: 'bg-emerald-50 text-emerald-700',
@@ -4104,8 +4105,17 @@ function ViajeDrawer({ viaje, isAdmin, empresas, onClose, onDone }) {
                         {parada.llegadaAt && (
                           <p className="mt-1 text-xs font-medium text-neutral-600">Llego al sitio: {formatDate(parada.llegadaAt)}</p>
                         )}
+                        {parada.inicioAt && (
+                          <p className="mt-1 text-xs font-medium text-neutral-600">Empezo a {parada.tipo === 'DESCARGA' ? 'descargar' : 'cargar'}: {formatDate(parada.inicioAt)}</p>
+                        )}
                         {parada.completadaAt && (
                           <p className="mt-1 text-xs font-medium text-emerald-700">{formatStatus(parada.tipo)} completada: {formatDate(parada.completadaAt)}</p>
+                        )}
+                        {parada.documentosAt && (
+                          <p className="mt-1 text-xs font-medium text-violet-700">Esperando documentos: {formatDate(parada.documentosAt)}</p>
+                        )}
+                        {parada.salidaAt && (
+                          <p className="mt-1 text-xs font-medium text-neutral-600">Salio hacia el destino: {formatDate(parada.salidaAt)}</p>
                         )}
                         {parada.cargarAlDescargar && (
                           <p className="mt-1 text-xs font-medium text-amber-700">Carga: al descargar el viaje anterior</p>

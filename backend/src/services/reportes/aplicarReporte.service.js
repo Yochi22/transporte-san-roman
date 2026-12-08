@@ -52,6 +52,19 @@ const aplicarReporteChofer = async ({
       })
     }
 
+    // Igual que la llegada, cada paso se marca una sola vez y no cambia el
+    // estado de la parada: el inicio de la carga/descarga, la espera de
+    // documentos y la salida hacia el destino (estos dos, al terminar la carga).
+    if (paradaIdFinal && estadoParadaFinal) {
+      await tx.parada.updateMany({ where: { id: paradaIdFinal, inicioAt: null }, data: { inicioAt: fecha } })
+    }
+    if (tipoReporte === 'ESPERANDO_DOCUMENTOS' && paradaIdFinal) {
+      await tx.parada.updateMany({ where: { id: paradaIdFinal, documentosAt: null }, data: { documentosAt: fecha } })
+    }
+    if (tipoReporte === 'EN_RUTA' && paradaIdFinal) {
+      await tx.parada.updateMany({ where: { id: paradaIdFinal, salidaAt: null }, data: { salidaAt: fecha } })
+    }
+
     const reporte = await tx.reporteChofer.create({
       data: {
         createdAt: fecha,

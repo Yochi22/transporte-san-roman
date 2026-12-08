@@ -86,6 +86,7 @@ enum EstadoParada {
 
 enum TipoReporte {
   LLEGADA
+  ESPERANDO_DOCUMENTOS
   CARGANDO
   EN_RUTA
   EN_PERNOCTA
@@ -386,6 +387,11 @@ model Parada {
   estado            EstadoParada @default(PENDIENTE)
   comprobanteUrl    String?      @map("comprobante_url")
   llegadaAt         DateTime?    @map("llegada_at")
+  // Momentos reportados por el chofer desde la app: inicio de la carga o
+  // descarga, espera de documentos y salida hacia el destino (solo cargas).
+  inicioAt          DateTime?    @map("inicio_at")
+  documentosAt      DateTime?    @map("documentos_at")
+  salidaAt          DateTime?    @map("salida_at")
   completadaAt      DateTime?    @map("completada_at")
   createdAt         DateTime     @default(now()) @map("created_at")
 

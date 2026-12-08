@@ -1,19 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AlertTriangle, CloudOff, Fuel, LogOut, RefreshCw, Send } from 'lucide-react'
+import { AlertTriangle, CloudOff, Fuel, LogOut, RefreshCw } from 'lucide-react'
+// Tipografia de la marca, servida desde el propio dominio (la CSP no permite fuentes externas).
+import '@fontsource/barlow-semi-condensed/700.css'
+import '@fontsource/barlow-semi-condensed/800-italic.css'
+import ViajeChofer from './ViajeChofer.jsx'
+import PantallaDisponible from './PantallaDisponible.jsx'
 import { api } from '../lib/api'
 import { confirmAction, notifyError, notifySuccess, notifyWarning } from '../lib/alerts'
 import { esErrorDeRed } from '../lib/almacenLocal'
 import { aplicarPendiente, borrarDatosChofer, crearPendiente, guardarCacheViaje, guardarCola, leerCacheViaje, leerCola } from './sinConexion'
 import { comprimirImagen } from '../lib/imagenes'
-import { CLASIFICACION_STYLES, UBICACIONES_DISPONIBLE, formatDate, formatStatus, labelReporte, paradaStyles } from '../lib/formato'
-import { Banner, StatusDot } from '../components/Ui.jsx'
+import { CLASIFICACION_STYLES, formatDate, formatStatus, labelReporte } from '../lib/formato'
+import { Banner } from '../components/Ui.jsx'
 
 // Con mala senal una solicitud puede quedarse colgada: pasado este tiempo se
 // considera sin conexion y el reporte se guarda en el telefono.
 const ESPERA_MS = 15000
 const SIN_SENAL = 'Sin senal. Esta accion necesita conexion; intentalo cuando tengas cobertura.'
 const mensajeError = (err, porDefecto) => (esErrorDeRed(err) ? SIN_SENAL : err.response?.data?.mensaje || porDefecto)
-const ubicacionParada = (parada) => (parada?.oculta || !parada?.lugar ? undefined : `${parada.lugar}, ${parada.ciudad}`)
 const VACIO = { chofer: null, viajes: [] }
 const SIN_COMBUSTIBLE = { controlesAbiertos: [], unidadesDisponibles: [] }
 
@@ -35,10 +39,6 @@ export default function ChoferApp({ usuario, onSesionCerrada }) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [enviando, setEnviando] = useState('')
-  const [novedadAbierta, setNovedadAbierta] = useState(null)
-  const [novedadTexto, setNovedadTexto] = useState('')
-  const [reporteAbierto, setReporteAbierto] = useState(null)
-  const [reporteTexto, setReporteTexto] = useState('')
   const [disponibleAbierto, setDisponibleAbierto] = useState(null)
   const [fotosGastos, setFotosGastos] = useState({})
   const [filtroViajes, setFiltroViajes] = useState('EN_CURSO')
@@ -145,10 +145,6 @@ export default function ChoferApp({ usuario, onSesionCerrada }) {
   }, [cargar, choferId])
 
   const cerrarFormularios = () => {
-    setNovedadAbierta(null)
-    setNovedadTexto('')
-    setReporteAbierto(null)
-    setReporteTexto('')
     setDisponibleAbierto(null)
   }
 
@@ -166,7 +162,7 @@ export default function ChoferApp({ usuario, onSesionCerrada }) {
     // Si ya hay reportes esperando, este va detras para respetar el orden.
     if (leerCola(choferId).length > 0 || navigator.onLine === false) {
       await guardarSinSenal(viajeId, payload)
-      return
+      return true
     }
     const clave = viajeId + payload.tipoReporte
     setEnviando(clave)
@@ -175,14 +171,15 @@ export default function ChoferApp({ usuario, onSesionCerrada }) {
       cerrarFormularios()
       await notifySuccess('Reporte enviado', 'Operaciones ya puede verlo en el panel.')
       await cargar()
+      return true
     } catch (err) {
       if (esErrorDeRed(err)) {
         await guardarSinSenal(viajeId, payload)
-      } else if (err.response?.status === 401) {
-        onSesionCerrada()
-      } else {
-        await notifyError(err.response?.data?.mensaje || 'No se pudo enviar el reporte.')
+        return true
       }
+      if (err.response?.status === 401) onSesionCerrada()
+      else await notifyError(err.response?.data?.mensaje || 'No se pudo enviar el reporte.')
+      return false
     } finally {
       setEnviando('')
     }
@@ -262,300 +259,151 @@ export default function ChoferApp({ usuario, onSesionCerrada }) {
   })
   const viajesVisibles = viajesPorGrupo[filtroViajes]
 
+  const viajeDisponible = disponibleAbierto ? data.viajes.find((viaje) => viaje.id === disponibleAbierto) : null
+
   if (loading && !data.chofer && !sinConexion) {
     return (
-      <div className="grid min-h-screen place-items-center bg-stone-50">
-        <RefreshCw className="animate-spin text-neutral-500" size={24} />
+      <div className="grid min-h-screen place-items-center bg-tsr-fondo">
+        <RefreshCw className="animate-spin text-tsr-navy" size={24} />
       </div>
     )
   }
 
+  if (viajeDisponible) {
+    return (
+      <PantallaDisponible
+        viaje={viajeDisponible}
+        archivo={fotosGastos[viajeDisponible.id] || null}
+        onArchivo={(archivo) => setFotosGastos((prev) => ({ ...prev, [viajeDisponible.id]: archivo }))}
+        bloqueado={Boolean(enviando)}
+        onVolver={() => setDisponibleAbierto(null)}
+        onConfirmar={(ubicacion) => marcarDisponible(viajeDisponible, ubicacion)}
+      />
+    )
+  }
+
   return (
-    <div className="min-h-screen bg-stone-50 text-neutral-950">
-      <header className="sticky top-0 z-10 border-b border-neutral-200 bg-white px-4 py-3">
-        <div className="flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <p className="truncate text-sm font-semibold">{data.chofer?.nombre || 'Chofer'}</p>
-            <p className="truncate text-xs text-neutral-500">{data.chofer?.ubicacionActual || 'Sin ubicacion'}</p>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <button type="button" onClick={cargar} title="Actualizar" className="grid h-10 w-10 place-items-center rounded-md border border-neutral-200 text-neutral-600">
-              <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
-            </button>
-            <button type="button" onClick={salir} title="Cerrar sesion" className="grid h-10 w-10 place-items-center rounded-md border border-neutral-200 text-red-600">
-              <LogOut size={16} />
-            </button>
-          </div>
+    <div className="app-chofer min-h-screen bg-tsr-fondo text-stone-900">
+      <header className="sticky top-0 z-10 flex items-center gap-3 border-b-4 border-tsr-red bg-tsr-navy px-4 py-3.5">
+        <span aria-label="Transporte San Román" className="font-tsr text-[26px] font-extrabold italic leading-none tracking-tight text-white">
+          TS<span className="text-tsr-sky">R</span>
+        </span>
+        <span className="h-7 w-px bg-white/25" aria-hidden="true" />
+        <div className="min-w-0 flex-1">
+          <p className="truncate font-tsr text-[17px] font-bold text-white">{data.chofer?.nombre || 'Chofer'}</p>
+          <p className="truncate text-xs text-tsr-navy-line">{data.chofer?.ubicacionActual || 'Sin ubicación'}</p>
         </div>
+        <button type="button" onClick={cargar} aria-label="Actualizar" className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-white/30 text-white">
+          <RefreshCw size={18} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
+        </button>
+        <button type="button" onClick={salir} aria-label="Cerrar sesión" className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-white/30 text-red-300">
+          <LogOut size={18} aria-hidden="true" />
+        </button>
       </header>
 
-      <main className="mx-auto max-w-lg space-y-4 px-4 py-4">
-        {error && <Banner tone="danger" icon={AlertTriangle} text={error} />}
+      {(sinConexion || cola.length > 0) && (
+        <div className="flex items-center gap-2.5 border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-[13px] text-amber-900">
+          <CloudOff size={18} className="shrink-0" aria-hidden="true" />
+          <p className="min-w-0 flex-1">
+            {sinConexion && <b>Sin señal. </b>}
+            {cola.length > 0
+              ? `${cola.length} reporte(s) guardados, se envían solos.`
+              : `Mostrando lo último guardado${guardadoAt ? ` (${formatDate(guardadoAt)})` : ''}.`}
+          </p>
+          {cola.length > 0 && (
+            <button type="button" onClick={cargar} disabled={loading} className="h-9 shrink-0 rounded-lg border border-amber-300 bg-white px-3 text-xs font-semibold text-amber-900">
+              {loading ? 'Intentando...' : 'Reintentar'}
+            </button>
+          )}
+        </div>
+      )}
 
-        {(sinConexion || cola.length > 0) && (
-          <div className="space-y-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-800">
-            <p className="flex items-start gap-2">
-              <CloudOff size={16} className="mt-0.5 shrink-0" />
-              <span>
-                {sinConexion ? 'Sin senal. ' : ''}
-                {cola.length > 0
-                  ? `${cola.length} reporte(s) guardados en el telefono. Se enviaran solos cuando vuelva la senal.`
-                  : `Mostrando lo ultimo guardado${guardadoAt ? ` (${formatDate(guardadoAt)})` : ''}. Puedes seguir reportando.`}
-              </span>
-            </p>
-            {cola.length > 0 && (
-              <button type="button" onClick={cargar} disabled={loading} className="h-8 rounded-md border border-amber-300 bg-white px-3 text-xs font-medium text-amber-800">
-                {loading ? 'Intentando...' : 'Reintentar ahora'}
-              </button>
-            )}
-          </div>
-        )}
+      <main className="mx-auto max-w-lg">
+        <div className="flex flex-col gap-3.5 px-4 py-4">
+          {error && <Banner tone="danger" icon={AlertTriangle} text={error} />}
 
-        {rechazados.length > 0 && (
-          <div className="space-y-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-[13px] text-red-700">
-            <p className="font-medium">Algunos reportes guardados no se pudieron registrar:</p>
-            <ul className="list-disc space-y-1 pl-5">
-              {rechazados.map((item) => <li key={item.id}>{labelReporte(item.tipo)}: {item.mensaje}</li>)}
-            </ul>
-            <p className="text-xs">Si todavia aplica, avisa a operaciones o reportalo de nuevo.</p>
-            <button type="button" onClick={() => setRechazados([])} className="h-8 rounded-md border border-red-300 bg-white px-3 text-xs font-medium">Entendido</button>
-          </div>
-        )}
+          {rechazados.length > 0 && (
+            <div className="space-y-2 rounded-xl border border-tsr-red-line bg-tsr-red-50 px-3.5 py-3 text-[13px] text-tsr-red-strong">
+              <p className="font-semibold">Algunos reportes guardados no se pudieron registrar:</p>
+              <ul className="list-disc space-y-1 pl-5">
+                {rechazados.map((item) => <li key={item.id}>{labelReporte(item.tipo)}: {item.mensaje}</li>)}
+              </ul>
+              <p className="text-xs">Si todavía aplica, avisa a operaciones o repórtalo de nuevo.</p>
+              <button type="button" onClick={() => setRechazados([])} className="h-9 rounded-lg border border-tsr-red-line bg-white px-3 text-xs font-semibold">Entendido</button>
+            </div>
+          )}
 
-        {historicoCombustible.length > 0 && (
-          <section className="rounded-md border border-neutral-200 bg-white p-4">
-            <p className="flex items-center gap-1.5 text-xs font-semibold text-neutral-600"><Fuel size={14} /> Tu rendimiento de combustible</p>
-            <div className="mt-2 divide-y divide-neutral-100">
-              {historicoCombustible.map((control) => (
-                <div key={control.id} className="flex items-center justify-between gap-2 py-2 text-sm">
-                  <div className="min-w-0">
-                    <p className="truncate font-medium">{control.camion?.placa}</p>
-                    <p className="truncate text-xs text-neutral-500">
-                      {formatDate(control.cerradoAt)} · {control.rendimientoKmLitro != null ? `${control.rendimientoKmLitro.toFixed(2)} km/L` : 'Sin rendimiento'}
-                    </p>
-                  </div>
-                  {control.clasificacion && (
-                    <span className={`shrink-0 rounded-md px-2 py-1 text-xs font-medium ${CLASIFICACION_STYLES[control.clasificacion] || ''}`}>{formatStatus(control.clasificacion)}</span>
-                  )}
-                </div>
+          {data.viajes.length > 0 && (
+            <div className="grid grid-cols-2 gap-1 rounded-xl border border-stone-200 bg-white p-1">
+              {[
+                ['EN_CURSO', 'En curso'],
+                ['POR_LIQUIDAR', 'Por liquidar'],
+              ].map(([valor, etiqueta]) => (
+                <button
+                  key={valor}
+                  type="button"
+                  onClick={() => setFiltroViajes(valor)}
+                  className={`h-11 rounded-lg font-tsr text-[15px] ${filtroViajes === valor ? 'bg-tsr-navy font-bold text-white' : 'font-semibold text-stone-600'}`}
+                >
+                  {etiqueta} · {viajesPorGrupo[valor].length}
+                </button>
               ))}
             </div>
-          </section>
-        )}
+          )}
 
-        {data.viajes.length > 0 && (
-          <div className="grid grid-cols-2 gap-1 rounded-md border border-neutral-200 bg-white p-1">
-            {[
-              ['EN_CURSO', 'En curso'],
-              ['POR_LIQUIDAR', 'Por liquidar'],
-            ].map(([valor, etiqueta]) => (
-              <button
-                key={valor}
-                type="button"
-                onClick={() => setFiltroViajes(valor)}
-                className={`flex h-10 items-center justify-center gap-2 rounded text-sm font-medium ${filtroViajes === valor ? 'bg-neutral-950 text-white' : 'text-neutral-600'}`}
-              >
-                {etiqueta}
-                <span className={`rounded-full px-1.5 py-0.5 text-[11px] font-semibold leading-none ${filtroViajes === valor ? 'bg-white/20 text-white' : 'bg-neutral-100 text-neutral-600'}`}>
-                  {viajesPorGrupo[valor].length}
-                </span>
-              </button>
-            ))}
-          </div>
-        )}
+          {!loading && data.viajes.length === 0 && (
+            <div className="rounded-2xl border border-stone-200 bg-white p-6 text-center text-sm text-stone-500">
+              No tienes un viaje asignado por ahora.
+            </div>
+          )}
 
-        {!loading && data.viajes.length === 0 && (
-          <div className="rounded-md border border-neutral-200 bg-white p-6 text-center text-sm text-neutral-500">
-            No tienes un viaje asignado por ahora.
-          </div>
-        )}
+          {!loading && data.viajes.length > 0 && viajesVisibles.length === 0 && (
+            <div className="rounded-2xl border border-stone-200 bg-white p-6 text-center text-sm text-stone-500">
+              {filtroViajes === 'EN_CURSO' ? 'No tienes viajes en curso por ahora.' : 'No tienes viajes pendientes por liquidar.'}
+            </div>
+          )}
 
-        {!loading && data.viajes.length > 0 && viajesVisibles.length === 0 && (
-          <div className="rounded-md border border-neutral-200 bg-white p-6 text-center text-sm text-neutral-500">
-            {filtroViajes === 'EN_CURSO' ? 'No tienes viajes en curso por ahora.' : 'No tienes viajes pendientes por liquidar.'}
-          </div>
-        )}
-
-        {viajesVisibles.map((viaje) => {
-          const paradaActual = viaje.paradas.find((parada) => parada.estado !== 'COMPLETADA')
-          const todasCompletas = viaje.paradas.length > 0 && viaje.paradas.every((parada) => parada.estado === 'COMPLETADA')
-          const yaDisponible = viaje.reportes?.[0]?.tipoReporte === 'LIBRE'
-          const unidades = (viaje.unidades || []).map((unidad) => unidad.camion?.placa).filter(Boolean).join(' + ') || viaje.camion?.placa || 'Sin unidad'
-          const bloqueado = Boolean(enviando)
-
-          return (
-            <section key={viaje.id} className="space-y-3 rounded-md border border-neutral-200 bg-white p-4">
-              <div>
-                <p className="text-xs font-medium uppercase text-neutral-400">{viaje.codigo}</p>
-                <p className="text-sm font-semibold">{viaje.empresa?.nombre || 'Sin empresa'}</p>
-                <p className="text-xs text-neutral-500">Unidad: {unidades}</p>
+          {viajesVisibles.map((viaje) => (
+            <ViajeChofer
+              key={viaje.id}
+              viaje={viaje}
+              bloqueado={Boolean(enviando)}
+              yaDisponible={viaje.reportes?.[0]?.tipoReporte === 'LIBRE'}
+              onReporte={(payload) => enviarReporte(viaje.id, payload)}
+              onDisponible={() => setDisponibleAbierto(viaje.id)}
+            >
+              <div className="px-4 pb-4 empty:hidden">
+                <ChoferCombustibleSection
+                  viaje={viaje}
+                  unidadesDisponibles={combustible.unidadesDisponibles.filter((unidad) => unidad.viajeId === viaje.id)}
+                  controlesAbiertos={combustible.controlesAbiertos.filter((control) => control.viaje?.id === viaje.id || combustible.unidadesDisponibles.some((u) => u.viajeId === viaje.id && u.id === control.camion?.id))}
+                  onDone={cargar}
+                />
               </div>
+            </ViajeChofer>
+          ))}
 
-              <div className="space-y-1.5">
-                {viaje.paradas.map((parada) => (
-                  <div key={parada.id} className={`flex items-center gap-2 rounded-md border px-3 py-2 text-sm ${paradaStyles[parada.estado] || paradaStyles.PENDIENTE}`}>
-                    <StatusDot estado={parada.estado === 'COMPLETADA' ? 'COMPLETADO' : parada.estado === 'EN_CURSO' ? 'EN_CURSO' : ''} />
-                    <span className="min-w-0 flex-1 truncate">
-                      {parada.oculta
-                        ? 'Siguiente etapa - se revela al completar la actual'
-                        : `${formatStatus(parada.tipo)} - ${parada.lugar}, ${parada.ciudad}`}
-                      {parada.llegadaAt && !parada.oculta && (
-                        <span className="ml-1 font-normal text-neutral-500">(llego {formatDate(parada.llegadaAt)})</span>
-                      )}
-                    </span>
+          {historicoCombustible.length > 0 && (
+            <section className="rounded-2xl border border-stone-200 bg-white p-4">
+              <p className="flex items-center gap-1.5 font-tsr text-[15px] font-bold text-stone-700"><Fuel size={16} aria-hidden="true" /> Tu rendimiento de combustible</p>
+              <div className="mt-2 divide-y divide-stone-100">
+                {historicoCombustible.map((control) => (
+                  <div key={control.id} className="flex items-center justify-between gap-2 py-2 text-sm">
+                    <div className="min-w-0">
+                      <p className="truncate font-medium">{control.camion?.placa}</p>
+                      <p className="truncate text-xs text-stone-500">
+                        {formatDate(control.cerradoAt)} · {control.rendimientoKmLitro != null ? `${control.rendimientoKmLitro.toFixed(2)} km/L` : 'Sin rendimiento'}
+                      </p>
+                    </div>
+                    {control.clasificacion && (
+                      <span className={`shrink-0 rounded-md px-2 py-1 text-xs font-medium ${CLASIFICACION_STYLES[control.clasificacion] || ''}`}>{formatStatus(control.clasificacion)}</span>
+                    )}
                   </div>
                 ))}
               </div>
-
-              {yaDisponible ? (
-                <p className="rounded-md bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-700">
-                  Marcaste disponible para este viaje. Gracias.
-                </p>
-              ) : (
-                <div className="flex flex-wrap gap-2">
-                  {todasCompletas && (
-                    <p className="w-full rounded-md bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-700">
-                      Carga y descarga completas. Si ya volviste a la sede o quedaste disponible en otro lugar, confirmalo abajo.
-                    </p>
-                  )}
-                  {paradaActual && !paradaActual.llegadaAt && (
-                    <button type="button" disabled={bloqueado} onClick={() => enviarReporte(viaje.id, { tipoReporte: 'LLEGADA', paradaId: paradaActual.id, ubicacion: ubicacionParada(paradaActual) })} className="btn-primary">Llegue al sitio</button>
-                  )}
-                  {paradaActual?.tipo === 'CARGA' && (
-                    <>
-                      <button type="button" disabled={bloqueado} onClick={() => enviarReporte(viaje.id, { tipoReporte: 'CARGANDO', paradaId: paradaActual.id, estadoParada: 'EN_CURSO', ubicacion: ubicacionParada(paradaActual) })} className="btn-secondary">Cargando</button>
-                      <button type="button" disabled={bloqueado} onClick={() => enviarReporte(viaje.id, { tipoReporte: 'CARGANDO', paradaId: paradaActual.id, estadoParada: 'COMPLETADA', ubicacion: ubicacionParada(paradaActual) })} className="btn-primary">Carga lista</button>
-                    </>
-                  )}
-                  {paradaActual?.tipo === 'DESCARGA' && (
-                    <>
-                      <button type="button" disabled={bloqueado} onClick={() => enviarReporte(viaje.id, { tipoReporte: 'DESCARGADO', paradaId: paradaActual.id, estadoParada: 'EN_CURSO', ubicacion: ubicacionParada(paradaActual) })} className="btn-secondary">Descargando</button>
-                      <button type="button" disabled={bloqueado} onClick={() => enviarReporte(viaje.id, { tipoReporte: 'DESCARGADO', paradaId: paradaActual.id, estadoParada: 'COMPLETADA', ubicacion: ubicacionParada(paradaActual) })} className="btn-primary">Descarga lista</button>
-                    </>
-                  )}
-                  <button type="button" disabled={bloqueado} onClick={() => enviarReporte(viaje.id, { tipoReporte: 'ESPERANDO_INSTRUCCIONES' })} className="btn-secondary">Esperando instrucciones</button>
-                  <button type="button" disabled={bloqueado} onClick={() => setReporteAbierto(reporteAbierto === viaje.id ? null : viaje.id)} className="btn-secondary">
-                    <Send size={16} />
-                    Escribir reporte
-                  </button>
-                  <button type="button" disabled={bloqueado} onClick={() => setNovedadAbierta(novedadAbierta === viaje.id ? null : viaje.id)} className="btn-secondary">
-                    <AlertTriangle size={16} />
-                    Novedad
-                  </button>
-                  <button type="button" disabled={bloqueado} onClick={() => setDisponibleAbierto(disponibleAbierto === viaje.id ? null : viaje.id)} className="btn-secondary">
-                    Regresamos / Disponible
-                  </button>
-                </div>
-              )}
-
-              {reporteAbierto === viaje.id && (
-                <div className="space-y-2 rounded-md border border-neutral-200 bg-stone-50 p-3">
-                  <textarea
-                    value={reporteTexto}
-                    onChange={(event) => setReporteTexto(event.target.value)}
-                    placeholder="Escribe lo que quieras reportar (ubicacion, estado del viaje, lo que sea)"
-                    className="input min-h-20"
-                  />
-                  <div className="flex justify-end gap-2">
-                    <button type="button" onClick={() => setReporteAbierto(null)} className="btn-secondary">Cancelar</button>
-                    <button
-                      type="button"
-                      disabled={!reporteTexto.trim() || bloqueado}
-                      onClick={() => enviarReporte(viaje.id, { tipoReporte: 'OTRO', mensaje: reporteTexto })}
-                      className="btn-primary"
-                    >
-                      Enviar reporte
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {novedadAbierta === viaje.id && (
-                <div className="space-y-2 rounded-md border border-amber-200 bg-amber-50 p-3">
-                  <textarea
-                    value={novedadTexto}
-                    onChange={(event) => setNovedadTexto(event.target.value)}
-                    placeholder="Describe la novedad"
-                    className="input min-h-20"
-                  />
-                  <div className="flex justify-end gap-2">
-                    <button type="button" onClick={() => setNovedadAbierta(null)} className="btn-secondary">Cancelar</button>
-                    <button
-                      type="button"
-                      disabled={!novedadTexto.trim() || bloqueado}
-                      onClick={() => enviarReporte(viaje.id, { tipoReporte: 'NOVEDAD', mensaje: novedadTexto })}
-                      className="btn-primary"
-                    >
-                      Enviar novedad
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {disponibleAbierto === viaje.id && (
-                <div className="space-y-3 rounded-md border border-neutral-200 bg-stone-50 p-3">
-                  <div>
-                    <p className="text-xs font-medium text-neutral-600">Foto de la relacion de gastos</p>
-                    {viaje.relacionGastosSubidaAt ? (
-                      <p className="mt-1 text-xs text-emerald-600">Ya subiste la foto de este viaje.</p>
-                    ) : (
-                      <>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          capture="environment"
-                          onChange={(event) => setFotosGastos((prev) => ({ ...prev, [viaje.id]: event.target.files?.[0] || null }))}
-                          className="mt-1 block w-full text-xs"
-                        />
-                        {fotosGastos[viaje.id] && <p className="mt-1 text-xs text-neutral-500">Foto lista, se sube al confirmar.</p>}
-                      </>
-                    )}
-                  </div>
-                  <div>
-                    <p className="text-xs font-medium text-neutral-600">Donde quedaron disponibles</p>
-                    <div className="mt-1 grid gap-2 sm:grid-cols-3">
-                      {UBICACIONES_DISPONIBLE.map((ubicacion) => (
-                        <button
-                          key={ubicacion}
-                          type="button"
-                          disabled={bloqueado || (!viaje.relacionGastosSubidaAt && !fotosGastos[viaje.id])}
-                          onClick={() => marcarDisponible(viaje, ubicacion)}
-                          className="btn-primary justify-center"
-                        >
-                          {ubicacion}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="flex justify-end">
-                    <button type="button" onClick={() => setDisponibleAbierto(null)} className="btn-secondary">Cancelar</button>
-                  </div>
-                </div>
-              )}
-
-              <ChoferCombustibleSection
-                viaje={viaje}
-                unidadesDisponibles={combustible.unidadesDisponibles.filter((unidad) => unidad.viajeId === viaje.id)}
-                controlesAbiertos={combustible.controlesAbiertos.filter((control) => control.viaje?.id === viaje.id || combustible.unidadesDisponibles.some((u) => u.viajeId === viaje.id && u.id === control.camion?.id))}
-                onDone={cargar}
-              />
-
-              {viaje.reportes?.length > 0 && (
-                <details className="text-xs text-neutral-500">
-                  <summary className="cursor-pointer select-none font-medium text-neutral-600">Tus ultimos reportes</summary>
-                  <ul className="mt-2 space-y-1">
-                    {viaje.reportes.map((reporte) => (
-                      <li key={reporte.id} className="flex items-center justify-between gap-2 border-b border-neutral-100 py-1 last:border-b-0">
-                        <span className="truncate">{labelReporte(reporte.tipoReporte)}{reporte.ubicacion ? ` - ${reporte.ubicacion}` : ''}{reporte.pendiente ? ' (por enviar)' : ''}</span>
-                        <span className="shrink-0 text-neutral-400">{formatDate(reporte.createdAt)}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </details>
-              )}
             </section>
-          )
-        })}
+          )}
+        </div>
       </main>
     </div>
   )

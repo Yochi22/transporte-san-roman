@@ -42,9 +42,20 @@ export const aplicarPendiente = (viajes, pendiente) => viajes.map((viaje) => {
   const { tipoReporte, paradaId, estadoParada, ubicacion, mensaje } = pendiente.payload
   const paradas = (viaje.paradas || []).map((parada) => {
     if (parada.id !== paradaId) return parada
-    if (tipoReporte === 'LLEGADA') return parada.llegadaAt ? parada : { ...parada, llegadaAt: pendiente.ocurridoAt }
+    const hora = pendiente.ocurridoAt
+    if (tipoReporte === 'LLEGADA') return parada.llegadaAt ? parada : { ...parada, llegadaAt: hora }
+    if (tipoReporte === 'ESPERANDO_DOCUMENTOS') return parada.documentosAt ? parada : { ...parada, documentosAt: hora }
+    if (tipoReporte === 'EN_RUTA') {
+      const salida = parada.salidaAt ? parada : { ...parada, salidaAt: hora }
+      return parada.tipo === 'PERNOCTA' ? { ...salida, estado: 'COMPLETADA', completadaAt: parada.completadaAt || hora } : salida
+    }
     if (estadoParada) {
-      return { ...parada, estado: estadoParada, completadaAt: estadoParada === 'COMPLETADA' ? pendiente.ocurridoAt : parada.completadaAt }
+      return {
+        ...parada,
+        estado: estadoParada,
+        inicioAt: parada.inicioAt || hora,
+        completadaAt: estadoParada === 'COMPLETADA' ? hora : parada.completadaAt,
+      }
     }
     return parada
   })

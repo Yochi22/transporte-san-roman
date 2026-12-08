@@ -415,6 +415,9 @@ const actualizarParada = async (viajeId, paradaId, estado) => {
         completadaAt: estado === 'COMPLETADA' ? new Date() : null
       }
     })
+    if (estado !== 'PENDIENTE') {
+      await tx.parada.updateMany({ where: { id: parada.id, inicioAt: null }, data: { inicioAt: new Date() } })
+    }
 
     const viaje = await tx.viaje.findUniqueOrThrow({
       where: { id: viajeId },

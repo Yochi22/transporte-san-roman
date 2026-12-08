@@ -27,6 +27,7 @@ export function formatStatus(value) {
 export function labelReporte(tipo) {
   const labels = {
     LLEGADA: 'Llegada',
+    ESPERANDO_DOCUMENTOS: 'Esperando documentos',
     ESPERANDO_INSTRUCCIONES: 'Esperando',
     EN_PERNOCTA: 'Pernocta',
     EN_RUTA: 'En ruta',

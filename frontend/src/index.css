@@ -1,5 +1,25 @@
 @import "tailwindcss";
 
+/* Colores de la marca TSR, tomados del logo: azul marino (TS), celeste (R) y
+   rojo (trazo). Los tonos "strong" son variantes mas oscuras para texto blanco
+   legible al sol. */
+@theme {
+  --color-tsr-navy: #283f73;
+  --color-tsr-navy-dark: #1d2f57;
+  --color-tsr-navy-50: #eef2f9;
+  --color-tsr-navy-line: #c9d3e8;
+  --color-tsr-sky: #1aa8e4;
+  --color-tsr-sky-strong: #0b7bb4;
+  --color-tsr-sky-50: #e8f6fd;
+  --color-tsr-sky-line: #b6e3f6;
+  --color-tsr-red: #e4303c;
+  --color-tsr-red-strong: #c81e2b;
+  --color-tsr-red-50: #fdecee;
+  --color-tsr-red-line: #f5b5ba;
+  --color-tsr-fondo: #f3f5f9;
+  --font-tsr: "Barlow Semi Condensed", Inter, ui-sans-serif, system-ui, sans-serif;
+}
+
 :root {
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   color: #111827;
@@ -53,6 +73,13 @@ p {
 
 button {
   cursor: pointer;
+}
+
+/* App del chofer: la regla de arriba (font: inherit, sin capa) pisa las
+   clases de Tailwind en los botones. Aqui se devuelve el control a las clases
+   para que usen la tipografia y tamanos de la marca. */
+.app-chofer button {
+  font: revert-layer;
 }
 
 button:disabled {

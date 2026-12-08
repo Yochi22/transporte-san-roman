@@ -3,12 +3,16 @@ const { aplicarReporteChofer } = require('../../services/reportes/aplicarReporte
 const combustibleService = require('../combustible/combustible.service')
 const { guardarArchivo, eliminarArchivo } = require('../../utils/almacenamientoRelacionGastos')
 
-const TIPOS_VALIDOS = new Set(['LLEGADA', 'CARGANDO', 'DESCARGADO', 'ESPERANDO_INSTRUCCIONES', 'LIBRE', 'NOVEDAD', 'OTRO'])
+const TIPOS_VALIDOS = new Set(['LLEGADA', 'CARGANDO', 'DESCARGADO', 'ESPERANDO_DOCUMENTOS', 'EN_RUTA', 'ESPERANDO_INSTRUCCIONES', 'LIBRE', 'NOVEDAD', 'OTRO'])
+// Pasos que solo marcan una hora en la parada, sin cambiar su estado.
+const TIPOS_SOLO_HORA = new Set(['LLEGADA', 'ESPERANDO_DOCUMENTOS', 'EN_RUTA'])
 const ESTADOS_PARADA_VALIDOS = new Set(['EN_CURSO', 'COMPLETADA'])
 const TIPOS_CON_PARADA = new Set(['CARGANDO', 'DESCARGADO'])
 
 const TEXTO_POR_DEFECTO = {
   LLEGADA: 'Llegue al sitio',
+  ESPERANDO_DOCUMENTOS: 'Esperando documentos',
+  EN_RUTA: 'En ruta hacia el destino',
   'CARGANDO:EN_CURSO': 'Estoy cargando',
   'CARGANDO:COMPLETADA': 'Lista la carga',
   'DESCARGADO:EN_CURSO': 'Estoy descargando',
@@ -39,6 +43,9 @@ const viajeChoferSelect = {
       fechaProgramada: true,
       cargarAlDescargar: true,
       llegadaAt: true,
+      inicioAt: true,
+      documentosAt: true,
+      salidaAt: true,
       completadaAt: true,
     },
   },
@@ -75,6 +82,16 @@ const ocultarEtapasFuturas = (paradas) => {
   })
 }
 
+// Antes del 9 de diciembre de 2026 la hora programada de carga se guardaba
+// 4 horas corrida (ver parsearFechaHoraCaracas). Para no confundir a los
+// choferes, la app no muestra la hora de los viajes agendados antes de esa
+// fecha; los agendados despues la muestran normalmente.
+const HORA_PROGRAMADA_CONFIABLE_DESDE = new Date('2026-12-09T04:00:00Z')
+
+const sinHoraErrada = (viaje) => (viaje.createdAt >= HORA_PROGRAMADA_CONFIABLE_DESDE
+  ? viaje
+  : { ...viaje, paradas: viaje.paradas.map((parada) => ({ ...parada, fechaProgramada: null })) })
+
 const obtenerMiViaje = async (choferId) => {
   const chofer = await prisma.chofer.findUniqueOrThrow({
     where: { id: choferId },
@@ -87,7 +104,7 @@ const obtenerMiViaje = async (choferId) => {
   })
   return {
     chofer,
-    viajes: viajes.map((viaje) => ({ ...viaje, paradas: ocultarEtapasFuturas(viaje.paradas) })),
+    viajes: viajes.map(sinHoraErrada).map((viaje) => ({ ...viaje, paradas: ocultarEtapasFuturas(viaje.paradas) })),
   }
 }
 
@@ -145,10 +162,12 @@ const registrarReporte = async ({ choferId, viajeId, paradaId, tipoReporte, esta
     if (!parada) throw { status: 400, message: 'La parada no pertenece a este viaje' }
     paradaIdFinal = parada.id
     estadoParadaFinal = estadoParada || 'EN_CURSO'
-  } else if (tipoReporte === 'LLEGADA' && paradaId) {
+  } else if (TIPOS_SOLO_HORA.has(tipoReporte) && paradaId) {
     const parada = viaje.paradas.find((p) => p.id === paradaId)
     if (!parada) throw { status: 400, message: 'La parada no pertenece a este viaje' }
     paradaIdFinal = parada.id
+    // Salir de una pernocta la da por terminada; el chofer no tiene otro paso para ella.
+    if (tipoReporte === 'EN_RUTA' && parada.tipo === 'PERNOCTA') estadoParadaFinal = 'COMPLETADA'
     // estadoParadaFinal queda null a proposito: llegar al sitio no cambia el
     // estado de la parada (sigue pendiente hasta Cargando/Descargando).
   }

@@ -145,7 +145,7 @@ No mezcles procedimientos del modo unificado con el Compose separado sin adaptar
 - `EmpresaSede`: sede o punto de carga de una empresa, con nombre, ciudad y direccion opcional.
 - `Viaje`: cabecera logistica y financiera; `empresaId` identifica al cliente.
 - `ViajeUnidad`: una o varias unidades por viaje.
-- `Parada`: secuencia por `orden`, agrupada por `tramo`; una parada `CARGA` o `DESCARGA` puede referenciar `empresaSedeId` (una `PERNOCTA` no, solo texto libre).
+- `Parada`: secuencia por `orden`, agrupada por `tramo`; una parada `CARGA` o `DESCARGA` puede referenciar `empresaSedeId` (una `PERNOCTA` no, solo texto libre). Horas de los pasos del chofer: `llegadaAt`, `inicioAt` (empieza la carga/descarga), `completadaAt`, `documentosAt` (esperando documentos, solo cargas) y `salidaAt` (en ruta hacia el destino, o salida de una pernocta). Cada una se marca una sola vez y, salvo `completadaAt`, no cambia el estado de la parada.
 - `ReporteChofer`: viaje/chofer obligatorios, parada opcional.
 - `Gasto`: monto VES, moneda/monto originales, tasa y fuente.
 - `TruckPosition`: una fila por camion; no es historial.
@@ -165,8 +165,8 @@ Chofer: DISPONIBLE | EN_RUTA | DESCANSO
 Viaje logistico: PENDIENTE | EN_CURSO | COMPLETADO | CANCELADO
 Viaje financiero: PENDIENTE | LIQUIDADO
 Parada: PENDIENTE | EN_CURSO | COMPLETADA
-Reporte: CARGANDO | EN_RUTA | EN_PERNOCTA | DESCARGADO |
-         ESPERANDO_INSTRUCCIONES | LIBRE | NOVEDAD | OTRO
+Reporte: LLEGADA | CARGANDO | EN_RUTA | EN_PERNOCTA | DESCARGADO |
+         ESPERANDO_DOCUMENTOS | ESPERANDO_INSTRUCCIONES | LIBRE | NOVEDAD | OTRO
 Motor: ENCENDIDO | APAGADO
 Retornable: PENDIENTE | PARCIAL | DEVUELTO | AJUSTADO
 Documento (calculado, no se guarda): VENCIDO | POR_VENCER | PROXIMO | VIGENTE | NO_VENCE
@@ -244,6 +244,15 @@ Compatibilidad de empresas: `Viaje.empresaId` y `Parada.empresaSedeId` son nulla
 - El servidor decide que puede exportar cada rol, igual que en el panel: `gastos` y `liquidaciones` solo `ADMIN`; en `viajes`, `OPERACIONES` no recibe guia ni montos; `COMBUSTIBLE_TALLER` solo `combustible`, `taller` y `vencimientos`. Al agregar columnas financieras conserva ese filtrado.
 - El rango es obligatorio, se interpreta en dias de Venezuela y no puede superar 366 dias. Cada hoja se limita a 5000 filas y avisa si quedo truncada.
 - Criterio de fecha por hoja: viajes por fecha de agendamiento, liquidaciones por fecha de liquidacion, gastos por fecha de registro, combustible por fecha de cierre del control (y recargas por fecha del evento), taller por fecha de ingreso. Vencimientos no usa el rango: es la foto actual.
+
+### App del chofer: etapas y pasos
+
+- La app muestra cada parada como una etapa: las hechas resumidas, la actual con su lista de pasos y un solo boton grande con el paso que sigue, y las siguientes bloqueadas. La logica vive en `frontend/src/chofer/etapas.js` (`pasosDeParada`, `etapasDelViaje`).
+- Carga: Llegue al sitio, Empieza la carga, Carga terminada, Esperando documentos, En ruta hacia el destino. La parada queda `COMPLETADA` en "Carga terminada" (igual que "carga lista" por WhatsApp); los dos ultimos pasos solo marcan `documentosAt` y `salidaAt` (reportes `ESPERANDO_DOCUMENTOS` y `EN_RUTA` con `paradaId`). La etapa de carga se da por terminada en la app al salir hacia el destino.
+- Descarga: Llegue al sitio, Empieza la descarga, Descarga terminada. Pernocta: Llegue a la pernocta, Sali de la pernocta (`EN_RUTA` sobre una `PERNOCTA` la completa).
+- Llegada, inicio y espera de documentos son opcionales: junto al boton principal se ofrece "Saltar y marcar" el paso siguiente. Si una etapa posterior ya avanzo, los pasos de la anterior se dan por hechos (viajes cerrados desde el panel o por WhatsApp).
+- La hora programada de carga se muestra solo en viajes agendados desde el 9 de diciembre de 2026 (`HORA_PROGRAMADA_CONFIABLE_DESDE` en `mi.service.js`); antes se guardaba corrida 4 horas.
+- Identidad visual TSR (solo la app del chofer): colores del logo como tokens `tsr-*` en el `@theme` de `frontend/src/index.css` (azul marino para carga y acciones principales, celeste para descarga, rojo para novedad y la linea de la cabecera) y tipografia Barlow Semi Condensed servida desde el propio dominio (`@fontsource`, la CSP no permite fuentes externas). Sus botones llevan `.app-chofer button { font: revert-layer }` porque la regla global `button { font: inherit }` pisaria las clases.
 
 ### App del chofer sin senal
 
@@ -1030,6 +1039,14 @@ Nginx conserva `client_max_body_size 100k` como limite general, pero la ruta exa
 5. Prueba que un `OPERACIONES` no ve esa seccion (es admin-only) pero el chofer si puede resubir la foto mientras el viaje no este liquidado, y que falla con 409 si ya esta liquidado.
 6. Verifica que una imagen de mas de ~1.2 MB (sin comprimir, por ejemplo subida fuera de la app) se rechaza con 413 antes de escribirse a disco.
 7. Elimina el viaje/chofer de prueba solo si no representan operacion real; si quieres limpiar el archivo sin esperar la depuracion automatica, hazlo por `docker compose exec backend sh -c "rm /app/.relacion-gastos/<archivo>"` y pon a `null` el campo en la base, nunca borres la carpeta completa.
+
+Para los pasos nuevos del chofer, la migracion esperada es `20261208120000_add_parada_pasos_chofer`. Es aditiva: agrega el valor `ESPERANDO_DOCUMENTOS` a `TipoReporte` y las columnas nullable `paradas.inicio_at`, `documentos_at` y `salida_at`; no rellena datos ni necesita variables nuevas. Validacion especifica tras desplegar:
+
+1. Con un chofer y un viaje de prueba (carga y descarga), recorre en la app todos los pasos de la carga, incluida "Esperando documentos", y confirma que la descarga se muestra solo despues de "En ruta hacia el destino".
+2. En el panel, abre el viaje y confirma las horas de llegada, inicio, documentos y salida en cada parada.
+3. Prueba "Saltar y marcar" en la llegada de la descarga.
+4. Termina con "Regresamos / Disponible": la foto se toma desde el recuadro grande y se ve en miniatura antes de confirmar.
+5. Elimina el viaje y chofer de prueba solo si no representan operacion real.
 
 ### 13.6 Aplicacion
 
