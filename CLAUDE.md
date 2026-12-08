@@ -79,7 +79,7 @@ Entrada: `backend/src/server.js`. Al arrancar valida el entorno, crea HTTP/Socke
 - Axios en `frontend/src/lib/api.js`.
 - Compatibilidad con telefonos viejos (`frontend/vite.config.js`): sintaxis ES2018 para Chrome 70+ y Safari 12+ (iPhone con iOS 12), colores con respaldo hex, y una copia de los estilos sin `@layer` (`dist/estilos-compat.css`, la genera el plugin `estilos-sin-capas`) que solo cargan Chrome < 99 y Safari < 15.4. No subas esos objetivos sin confirmar que la flota de telefonos lo soporta.
 - `frontend/public/arranque.js` se carga antes que la app, en JavaScript antiguo a proposito: agrega APIs faltantes (`Promise.allSettled`, `Object.hasOwn`, `Array.prototype.at`, etc.), detecta navegadores sin `@layer` y, si la app no abre (archivo que no descarga, error de sintaxis o mas de 25 s), muestra un aviso con "Reintentar" y "Borrar datos guardados y reintentar" en vez de una pantalla en blanco. Debe seguir siendo un archivo externo: la CSP no permite scripts en linea.
-- `frontend/public/sw.js` (service worker): la pagina va a la red pero usa la copia guardada si no responde en 4 s; `/assets/` (con hash) se sirve desde el telefono; `/api`, `/socket.io`, `/whatsapp-qr` y `/tiles` nunca se guardan. Al cambiar su logica, sube `VERSION` para que el telefono descarte las caches viejas.
+- `frontend/public/sw.js` (service worker): la pagina va a la red pero usa la copia guardada si no responde en 4 s o si el servidor responde 5xx; `/assets/` (con hash) se sirve desde el telefono; `/api`, `/socket.io`, `/whatsapp-qr` y `/tiles` nunca se guardan. Al cambiar su logica, sube `VERSION` para que el telefono descarte las caches viejas.
 
 Usa `/api` y el mismo origen para Socket.IO. No usa actualmente el SDK de Supabase ni Supabase Realtime. Refresca por carga API, eventos Socket.IO y polling del panel cada 30 segundos.
 
@@ -1191,6 +1191,7 @@ docker compose -f docker-compose.traccar.yml logs --tail=200 traccar tcp-tee-baa
 
 ### Panel no abre
 
+- Si `docker compose ps -a` muestra `frontend` en `Created` (no `Up`), arranco antes de que `backend` quedara `healthy`: `docker compose up -d frontend`. Caddy devuelve 502 mientras tanto.
 - Comprueba DNS, certificado, proxy y `8080` loopback.
 - Comprueba healthcheck backend y logs frontend.
 - No abras CORS indiscriminadamente.

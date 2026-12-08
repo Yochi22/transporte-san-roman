@@ -1,10 +1,12 @@
 // Service worker de la app. Objetivo: que abra rapido y aun sin senal.
 //  - La pagina (navegacion) se pide a la red, pero si no responde en pocos
 //    segundos se usa la ultima copia guardada; asi la app abre en carretera.
+//    Si el servidor responde con error (502 mientras reinicia, por ejemplo),
+//    tambien se usa la copia guardada.
 //  - Los archivos de /assets/ llevan un hash en el nombre y nunca cambian:
 //    se sirven desde el telefono sin esperar a la red.
 //  - La API (/api) y Socket.IO nunca se guardan: siempre van a la red.
-const VERSION = 'v2'
+const VERSION = 'v3'
 const CACHE_PAGINA = `sanroman-pagina-${VERSION}`
 const CACHE_ARCHIVOS = `sanroman-archivos-${VERSION}`
 const CACHE_ESTATICOS = `sanroman-estaticos-${VERSION}`
@@ -45,7 +47,10 @@ const pagina = async (request) => {
   const guardada = await cache.match('/')
   if (!guardada) return desdeRed
   const tiempoAgotado = new Promise((resolver) => setTimeout(() => resolver(guardada), ESPERA_PAGINA_MS))
-  return Promise.race([desdeRed.catch(() => guardada), tiempoAgotado])
+  const redOGuardada = desdeRed
+    .then((respuesta) => (respuesta.status >= 500 ? guardada : respuesta))
+    .catch(() => guardada)
+  return Promise.race([redOGuardada, tiempoAgotado])
 }
 
 const archivo = async (request) => {
