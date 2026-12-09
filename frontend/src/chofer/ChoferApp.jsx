@@ -516,8 +516,8 @@ function ChoferCombustibleSection({ unidadesDisponibles, controlesAbiertos, onDo
   }
 
   return (
-    <div className="space-y-2 rounded-md border border-neutral-200 bg-white p-3">
-      <p className="flex items-center gap-1.5 text-xs font-semibold text-neutral-600"><Fuel size={14} /> Combustible</p>
+    <div className="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-3">
+      <p className="flex items-center gap-1.5 font-tsr text-base font-bold text-amber-900"><Fuel size={18} aria-hidden="true" /> Combustible</p>
 
       {unidadesDisponibles.map((unidad) => {
         const control = controlesAbiertos.find((c) => c.camion?.id === unidad.id)
@@ -526,8 +526,9 @@ function ChoferCombustibleSection({ unidadesDisponibles, controlesAbiertos, onDo
           return (
             <div key={unidad.id} className="space-y-2">
               {unidadAbierta !== unidad.id ? (
-                <button type="button" onClick={() => setUnidadAbierta(unidad.id)} className="btn-secondary w-full justify-center">
-                  Registrar combustible - {unidad.placa}
+                <button type="button" onClick={() => setUnidadAbierta(unidad.id)} className="flex h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-amber-500 font-tsr text-[17px] font-bold text-white">
+                  <Fuel size={18} aria-hidden="true" />
+                  Registrar combustible · {unidad.placa}
                 </button>
               ) : (
                 <form onSubmit={(event) => abrir(unidad, event)} className="space-y-2 rounded-md border border-neutral-200 bg-stone-50 p-3">
@@ -560,7 +561,7 @@ function ChoferCombustibleSection({ unidadesDisponibles, controlesAbiertos, onDo
 
         return (
           <div key={unidad.id} className="space-y-2 rounded-md border border-neutral-200 bg-stone-50 p-3">
-            <p className="text-xs font-medium text-neutral-600">{unidad.placa} - control abierto ({control.eventos?.length || 0} eventos)</p>
+            <p className="text-sm font-semibold text-amber-900">{unidad.placa} · control abierto ({control.eventos?.length || 0} eventos)</p>
             <div className="flex flex-wrap gap-2">
               <button type="button" onClick={() => setEventoAbierto(eventoAbierto === control.id ? null : control.id)} className="btn-secondary">Registrar recarga</button>
               <button type="button" onClick={() => setCierreAbierto(cierreAbierto === control.id ? null : control.id)} className="btn-secondary">Cerrar control</button>

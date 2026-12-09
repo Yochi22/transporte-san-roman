@@ -186,6 +186,8 @@ export default function ViajeChofer({ viaje, bloqueado, yaDisponible, onReporte,
         </div>
       )}
 
+      {children}
+
       {!yaDisponible && (
         <div className="grid grid-cols-2 gap-2 p-4">
           <button type="button" disabled={bloqueado} onClick={() => abrir('novedad')} className="flex h-[52px] items-center justify-center gap-2 rounded-xl border border-tsr-red-line bg-tsr-red-50 font-tsr text-[15px] font-bold text-tsr-red-strong disabled:opacity-60">
@@ -222,7 +224,6 @@ export default function ViajeChofer({ viaje, bloqueado, yaDisponible, onReporte,
         </div>
       )}
 
-      {children}
 
       {viaje.reportes?.length > 0 && (
         <details className="border-t border-stone-100 px-4 py-3 text-xs text-stone-500">
