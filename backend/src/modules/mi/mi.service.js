@@ -206,9 +206,14 @@ const camionConTanquesSelect = {
 // Solo expone unidades que ya tienen tanques configurados: si una unidad no
 // tiene combustible configurado, abrir un control fallaria igual, mejor no
 // ofrecerla en la app del chofer.
+// Un viaje descargado sigue EN_CURSO hasta liquidarse, asi que la misma
+// unidad puede estar en varios viajes del chofer: se asigna al mas reciente,
+// que es el que el chofer ve en "En curso". Antes quedaba en el mas viejo y
+// el combustible se mostraba en la pestana "Por liquidar".
 const unidadesDeViajesActivos = async (choferId) => {
   const viajes = await prisma.viaje.findMany({
     where: { choferId, estadoLogistico: 'EN_CURSO' },
+    orderBy: { createdAt: 'desc' },
     select: {
       id: true,
       camionId: true,
