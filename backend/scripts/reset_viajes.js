@@ -46,34 +46,34 @@ const main = async () => {
     throw new Error('Para aplicar define ALLOW_TRIPS_RESET=true. Revisa antes la simulacion.')
   }
 
-  const [choferesPrueba, camionesPrueba] = conRecursosPrueba
-    ? await Promise.all([
-      prisma.chofer.findMany({
-        where: { OR: [{ cedula: { startsWith: 'TEST-' } }, { nombre: { startsWith: 'TEST-' } }] },
-        select: { id: true, nombre: true, cedula: true },
-      }),
-      prisma.camion.findMany({ where: { placa: { startsWith: 'TEST' } }, select: { id: true, placa: true } }),
-    ])
-    : [[], []]
+  // Las consultas van una por una: el pooler de Supabase admite pocas
+  // conexiones y el backend en marcha ya ocupa parte de ellas.
+  const choferesPrueba = conRecursosPrueba
+    ? await prisma.chofer.findMany({
+      where: { OR: [{ cedula: { startsWith: 'TEST-' } }, { nombre: { startsWith: 'TEST-' } }] },
+      select: { id: true, nombre: true, cedula: true },
+    })
+    : []
+  const camionesPrueba = conRecursosPrueba
+    ? await prisma.camion.findMany({ where: { placa: { startsWith: 'TEST' } }, select: { id: true, placa: true } })
+    : []
   const choferPruebaIds = choferesPrueba.map((chofer) => chofer.id)
   const camionPruebaIds = camionesPrueba.map((camion) => camion.id)
   const controlesWhere = conCombustible
     ? {}
     : { OR: [{ camionId: { in: camionPruebaIds } }, { choferId: { in: choferPruebaIds } }] }
 
-  const [viajes, paradas, viajeUnidades, reportes, gastos, controles, asignaciones, fotos, choferes, camiones, enTaller] = await Promise.all([
-    prisma.viaje.count(),
-    prisma.parada.count(),
-    prisma.viajeUnidad.count(),
-    prisma.reporteChofer.count(),
-    prisma.gasto.count(),
-    prisma.controlCombustible.count({ where: controlesWhere }),
-    prisma.choferUnidad.count(desvincularUnidades ? {} : { where: { OR: [{ camionId: { in: camionPruebaIds } }, { choferId: { in: choferPruebaIds } }] } }),
-    prisma.viaje.findMany({ where: { relacionGastosArchivo: { not: null } }, select: { relacionGastosArchivo: true } }),
-    prisma.chofer.count({ where: { id: { notIn: choferPruebaIds } } }),
-    prisma.camion.count({ where: { id: { notIn: camionPruebaIds } } }),
-    prisma.mantenimientoVehiculo.findMany({ where: { estado: 'EN_PROCESO' }, select: { camionId: true }, distinct: ['camionId'] }),
-  ])
+  const viajes = await prisma.viaje.count()
+  const paradas = await prisma.parada.count()
+  const viajeUnidades = await prisma.viajeUnidad.count()
+  const reportes = await prisma.reporteChofer.count()
+  const gastos = await prisma.gasto.count()
+  const controles = await prisma.controlCombustible.count({ where: controlesWhere })
+  const asignaciones = await prisma.choferUnidad.count(desvincularUnidades ? {} : { where: { OR: [{ camionId: { in: camionPruebaIds } }, { choferId: { in: choferPruebaIds } }] } })
+  const fotos = await prisma.viaje.findMany({ where: { relacionGastosArchivo: { not: null } }, select: { relacionGastosArchivo: true } })
+  const choferes = await prisma.chofer.count({ where: { id: { notIn: choferPruebaIds } } })
+  const camiones = await prisma.camion.count({ where: { id: { notIn: camionPruebaIds } } })
+  const enTaller = await prisma.mantenimientoVehiculo.findMany({ where: { estado: 'EN_PROCESO' }, select: { camionId: true }, distinct: ['camionId'] })
   const camionesEnTaller = enTaller.map((item) => item.camionId).filter((id) => !camionPruebaIds.includes(id))
 
   console.log(aplicar ? 'APLICANDO limpieza:' : 'SIMULACION (no se borra nada):')
