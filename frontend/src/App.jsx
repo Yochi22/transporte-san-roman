@@ -5320,17 +5320,38 @@ function formatRoute(viaje) {
 // Datos de cada unidad activa para el apartado Mapa: con GPS va al mapa;
 // sin GPS se lista con su ultima ubicacion reportada (la del chofer si esta
 // en viaje, porque es la que se actualiza con cada reporte).
+// Solo las unidades con GPS van al mapa. Los remolques (furgon, batea,
+// cortinero) no llevan GPS: se muestran dentro del pin del chuto con el que
+// viajan (las demas unidades del mismo viaje, incluida una prestada) o, si no
+// hay viaje, junto a las demas unidades asignadas al mismo chofer.
 function unidadesParaMapa(data) {
-  return (data.camionesActivosTodos || []).map((camion) => {
-    const viaje = data.activos.find((item) => tripUnitIds(item).includes(camion.id))
+  const camiones = data.camionesActivosTodos || []
+  const porId = new Map(camiones.map((camion) => [camion.id, camion]))
+  const viajeDe = (camion) => data.activos.find((item) => tripUnitIds(item).includes(camion.id))
+  const choferIds = (camion) => (camion.choferesAsignados || []).map((asignacion) => asignacion.chofer?.id || asignacion.choferId).filter(Boolean)
+  const etiquetaDe = (camion) => {
     const placas = [camion.placaChuto && `Chuto ${camion.placaChuto}`, camion.placaFurgon && `Furgon ${camion.placaFurgon}`].filter(Boolean).join(' · ')
+    return placas ? `${vehicleLabel(camion)} (${placas})` : vehicleLabel(camion)
+  }
+
+  return camiones.filter((camion) => camion.posicionGps).map((camion) => {
+    const viaje = viajeDe(camion)
+    let acompanan
+    if (viaje) {
+      acompanan = tripUnitIds(viaje).filter((id) => id !== camion.id).map((id) => porId.get(id)).filter((otra) => otra && !otra.posicionGps)
+    } else {
+      const propios = new Set(choferIds(camion))
+      acompanan = propios.size === 0 ? [] : camiones.filter((otra) =>
+        otra.id !== camion.id && !otra.posicionGps && !viajeDe(otra) && choferIds(otra).some((id) => propios.has(id)))
+    }
     return {
       id: camion.id,
-      etiqueta: placas ? `${vehicleLabel(camion)} (${placas})` : vehicleLabel(camion),
+      etiqueta: etiquetaDe(camion),
       chofer: viaje?.chofer?.nombre || formatUnitDrivers(camion),
       estado: camion.estado === 'EN_TALLER' ? 'En taller' : viaje ? `En viaje ${viaje.codigo}` : 'Disponible',
-      gps: camion.posicionGps || null,
-      ubicacion: (viaje ? viaje.chofer?.ubicacionActual : null) || camion.ubicacionReportada || '',
+      gps: camion.posicionGps,
+      acompanan: acompanan.map(etiquetaDe).sort(),
+      acompananTitulo: viaje ? 'Viaja con' : 'Unidades del chofer',
     }
   })
 }

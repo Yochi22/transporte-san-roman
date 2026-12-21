@@ -65,16 +65,7 @@ export default function MapaFlotaLeaflet({ grupos, sedes = [] }) {
       {sedes.map((sede) => (
         <Marker key={sede.nombre} position={[sede.latitude, sede.longitude]} icon={iconoSede(sede.nombre)} zIndexOffset={-100}>
           <Tooltip direction="top" offset={[0, -38]}>
-            <div className="mapa-tooltip">
-              <strong>Sede {sede.nombre}</strong>
-              <div>{sede.unidades.length === 0 ? 'Sin unidades sin GPS aqui.' : `Unidades sin GPS: ${sede.unidades.length}`}</div>
-              {sede.unidades.map((u) => (
-                <div key={u.id} className="mapa-tooltip-item">
-                  <strong>{u.etiqueta}</strong>
-                  <div>{u.chofer}</div>
-                </div>
-              ))}
-            </div>
+            <strong>Sede {sede.nombre}</strong>
           </Tooltip>
         </Marker>
       ))}
@@ -87,6 +78,7 @@ export default function MapaFlotaLeaflet({ grupos, sedes = [] }) {
                   <strong>{u.etiqueta}</strong>
                   <div>{u.chofer}</div>
                   <div>{u.estado}</div>
+                  {u.acompanan?.length > 0 && <div>{u.acompananTitulo}: {u.acompanan.join(', ')}</div>}
                   <div className={u.desactualizado ? 'mapa-tooltip-viejo' : 'mapa-tooltip-gps'}>
                     GPS {u.hace}{u.velocidad > 1 ? ` · ${Math.round(u.velocidad)} km/h` : ''}
                   </div>
