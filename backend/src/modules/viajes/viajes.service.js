@@ -653,7 +653,12 @@ const cerrar = async (id, soloLogistica = false, numeroGuia = null) => {
 
   const totalGastado = viaje.gastos.reduce((acc, g) => acc + Number(g.monto), 0)
   const guia = numeroGuia?.trim() || viaje.numeroGuia
-  const ultimaUbicacion = obtenerUltimaUbicacionLogistica(viaje)
+  // Si el viaje ya estaba terminado (todas las paradas completas), la
+  // ubicacion del chofer y sus unidades ya es la que reportaron despues
+  // (por ejemplo "Disponible: TSR1"): liquidar no debe devolverlos a la
+  // ciudad de la ultima descarga. Solo al forzar el cierre de paradas
+  // pendientes se toma la ultima descarga como ubicacion.
+  const ultimaUbicacion = yaCompletoParadas ? null : obtenerUltimaUbicacionLogistica(viaje)
 
   return prisma.$transaction(async (tx) => {
     await tx.parada.updateMany({

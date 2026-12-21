@@ -208,6 +208,7 @@ Compatibilidad de empresas: `Viaje.empresaId` y `Parada.empresaSedeId` son nulla
 - Un viaje nuevo, su chofer y sus unidades pasan a `EN_CURSO`/`EN_RUTA`.
 - Continuar un viaje agrega un tramo solo si sigue pendiente de liquidacion, todas las paradas estan completas y conserva exactamente las mismas unidades y empresa. Un viaje historico sin empresa debe adoptar una empresa activa al continuarse.
 - Al completar todas las paradas se liberan recursos, pero el viaje sigue financieramente `PENDIENTE`.
+- La ubicacion de chofer y unidades la fija el ultimo reporte ("Disponible: TSR1" la deja en la sede elegida, para las unidades de todos los viajes que cierra). Liquidar un viaje ya terminado no la cambia; solo un cierre que fuerza paradas pendientes usa la ciudad de la ultima descarga. `backend/scripts/corregir_ubicacion_tras_liquidar.js` corrige una sola vez los casos anteriores a este arreglo.
 - Detecta pendiente de liquidacion por `estadoFinanciero=PENDIENTE` y todas las paradas completas; no solo por `estadoLogistico`.
 - Solo se cancela antes de cualquier avance y sin reportes, gastos ni retornables vinculados.
 - Un viaje liquidado no permite editar ruta, paradas, gastos o viaticos.
