@@ -556,7 +556,7 @@ function Monitor({
       </section>
 
       <section className="space-y-2">
-        <SectionTitle title="Disponibilidad de la flota" subtitle={`${flotaConMotor.length} unidades con motor activas (sin remolques) - haz clic en una tarjeta para ver el detalle`} />
+        <SectionTitle title="Disponibilidad de la flota" />
         <div className="grid gap-3 sm:grid-cols-3 xl:grid-cols-5">
           <Metric
             title="Unidades en viaje"
