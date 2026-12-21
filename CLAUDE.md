@@ -187,6 +187,7 @@ Compatibilidad de empresas: `Viaje.empresaId` y `Parada.empresaSedeId` son nulla
 - El borrado permanente valida dependencias: una unidad o un chofer con historial (viajes, reportes, gastos, taller, retornables o combustible) devuelve 409 y debe inactivarse; nunca se borra en cascada su historial.
 - Un viaje `CANCELADO` es terminal: no admite mover paradas, marcar llegada, editar ruta, cerrar/liquidar, recargar viaticos ni registrar gastos. Un viaje `LIQUIDADO` tampoco admite eliminar gastos.
 - Un camion `EN_TALLER` no puede despacharse.
+- La "Disponibilidad de la flota" del Resumen (en viaje, TSR1, TSR2, Cagua, otra ubicacion) cuenta solo unidades con motor: `CHUTO`, `TORONTO` y `NPR` (`tieneMotor` en `App.jsx`). Furgon, batea y cortinero son remolques: no suman en esas tarjetas, pero siguen en sus viajes, en Recursos y en la tarjeta En taller.
 - Al completar el ultimo mantenimiento, queda `EN_RUTA` si conserva viaje activo; si no, `DISPONIBLE`.
 
 ### Empresas y sedes

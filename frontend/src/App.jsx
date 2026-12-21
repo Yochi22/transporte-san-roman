@@ -509,9 +509,13 @@ function Monitor({
     })
   })
   const unidadesEnViaje = new Set(camionViajeMap.keys())
-  const enViaje = flota.filter((camion) => unidadesEnViaje.has(camion.id)).length
+  // La disponibilidad de la flota cuenta solo unidades con motor (chuto,
+  // toronto, NPR); los remolques viajan enganchados y no se cuentan aqui,
+  // aunque siguen apareciendo en sus viajes y en el resto del panel.
+  const flotaConMotor = flota.filter(tieneMotor)
+  const enViaje = flotaConMotor.filter((camion) => unidadesEnViaje.has(camion.id)).length
   const enTaller = flota.filter((camion) => camion.estado === 'EN_TALLER').length
-  const disponibles = flota.filter((camion) => !unidadesEnViaje.has(camion.id) && camion.estado !== 'EN_TALLER')
+  const disponibles = flotaConMotor.filter((camion) => !unidadesEnViaje.has(camion.id) && camion.estado !== 'EN_TALLER')
   const ubicacionDeFlota = (camion) => camion.ubicacionReportada ?? camion.ubicacionActual
   const contarPorUbicacion = (nombre) => disponibles.filter((camion) => normalize(ubicacionDeFlota(camion)) === normalize(nombre)).length
   const esOtraUbicacion = (camion) => !UBICACIONES_DISPONIBLE.some((nombre) => normalize(ubicacionDeFlota(camion)) === normalize(nombre))
@@ -520,7 +524,7 @@ function Monitor({
   const alternarSeleccion = (clave) => setSeleccionFlota((actual) => (actual === clave ? null : clave))
 
   const listaSeleccion = (() => {
-    if (seleccionFlota === 'viaje') return flota.filter((camion) => unidadesEnViaje.has(camion.id))
+    if (seleccionFlota === 'viaje') return flotaConMotor.filter((camion) => unidadesEnViaje.has(camion.id))
     if (seleccionFlota === 'taller') return flota.filter((camion) => camion.estado === 'EN_TALLER')
     if (seleccionFlota === 'otra') return disponibles.filter(esOtraUbicacion)
     if (seleccionFlota) return disponibles.filter((camion) => normalize(ubicacionDeFlota(camion)) === normalize(seleccionFlota))
@@ -552,7 +556,7 @@ function Monitor({
       </section>
 
       <section className="space-y-2">
-        <SectionTitle title="Disponibilidad de la flota" subtitle={`${flota.length} unidades activas - haz clic en una tarjeta para ver el detalle`} />
+        <SectionTitle title="Disponibilidad de la flota" subtitle={`${flotaConMotor.length} unidades con motor activas (sin remolques) - haz clic en una tarjeta para ver el detalle`} />
         <div className="grid gap-3 sm:grid-cols-3 xl:grid-cols-5">
           <Metric
             title="Unidades en viaje"
@@ -5359,6 +5363,13 @@ function unidadesParaMapa(data) {
       acompananTitulo: viaje ? 'Viaja con' : 'Unidades del chofer',
     }
   })
+}
+
+// Unidades con motor: las que llevan chofer y arrastran. Furgon, batea y
+// cortinero son remolques.
+const TIPOS_CON_MOTOR = new Set(['CHUTO', 'TORONTO', 'NPR'])
+function tieneMotor(camion) {
+  return TIPOS_CON_MOTOR.has(camion.tipoVehiculo || 'NPR')
 }
 
 function vehicleLabel(camion) {
