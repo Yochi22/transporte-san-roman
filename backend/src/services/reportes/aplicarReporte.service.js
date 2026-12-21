@@ -1,6 +1,6 @@
 const prisma = require('../../config/database')
 
-const tieneTrabajoLogisticoPendienteWhere = { paradas: { some: { estado: { not: 'COMPLETADA' } } } }
+const { retornoAbiertoWhere, ocupaRecursosWhere, deUnidadWhere, cerrarRetornos } = require('../../utils/retorno')
 
 /**
  * Aplica un reporte operativo de un chofer (WhatsApp o app) de forma identica:
@@ -28,7 +28,7 @@ const aplicarReporteChofer = async ({
   const paradaIdFinal = paradaValida ? paradaValida.id : null
   const estadoParadaFinal = paradaIdFinal ? estadoParada : null
 
-  const { reporte, viajesCompletados, viajesPendientesLiquidacion } = await prisma.$transaction(async (tx) => {
+  const { reporte, viajesCompletados, viajesPendientesLiquidacion, retornoAbierto } = await prisma.$transaction(async (tx) => {
     if (paradaIdFinal && estadoParadaFinal) {
       await tx.parada.update({
         where: { id: paradaIdFinal },
@@ -79,6 +79,24 @@ const aplicarReporteChofer = async ({
       },
     })
 
+    // RETORNANDO: abre el retorno hacia la sede elegida, solo si el viaje ya
+    // no tiene paradas pendientes (por WhatsApp puede llegar antes de tiempo:
+    // en ese caso queda como un reporte mas). Repetirlo cambia el destino.
+    let retornoAbierto = false
+    if (tipoReporte === 'RETORNANDO') {
+      const pendientes = await tx.parada.count({ where: { viajeId: viaje.id, estado: { not: 'COMPLETADA' } } })
+      if (pendientes === 0) {
+        const yaAbierto = await tx.viaje.count({ where: { id: viaje.id, ...retornoAbiertoWhere } })
+        await tx.viaje.update({
+          where: { id: viaje.id },
+          data: yaAbierto
+            ? { retornoDestino: ubicacion || undefined }
+            : { retornoInicioAt: fecha, retornoDestino: ubicacion, retornoFinAt: null, retornoCierre: null },
+        })
+        retornoAbierto = true
+      }
+    }
+
     let viajesCompletados = []
     if (tipoReporte === 'ESPERANDO_INSTRUCCIONES') {
       const paradasPendientes = await tx.parada.count({
@@ -102,7 +120,13 @@ const aplicarReporteChofer = async ({
         where: { choferId: chofer.id, estadoLogistico: 'EN_CURSO', paradas: { some: { estado: { not: 'COMPLETADA' } } } },
         select: { camionId: true, unidades: { select: { camionId: true } } },
       })
-      unidadesCerradasPorLibre = abiertos.flatMap((v) => [v.camionId, ...v.unidades.map((u) => u.camionId)])
+      // Tambien las unidades de los viajes que venian retornando: llegan con el chofer.
+      const retornando = await tx.viaje.findMany({
+        where: { choferId: chofer.id, ...retornoAbiertoWhere },
+        select: { camionId: true, unidades: { select: { camionId: true } } },
+      })
+      unidadesCerradasPorLibre = [...abiertos, ...retornando].flatMap((v) => [v.camionId, ...v.unidades.map((u) => u.camionId)])
+      await cerrarRetornos(tx, { choferId: chofer.id, motivo: 'LLEGADA', fecha, ubicacion })
       const viajesChofer = await tx.viaje.findMany({
         where: { choferId: chofer.id, estadoLogistico: 'EN_CURSO' },
         select: { id: true },
@@ -132,25 +156,25 @@ const aplicarReporteChofer = async ({
       viajesCompletados = [...new Set([...viajesCompletados, ...viajesActualizados.map((v) => v.id)])]
     }
 
+    // En RETORNANDO la ubicacion es la sede de destino, no donde esta.
+    const ubicacionReal = tipoReporte === 'RETORNANDO' ? null : ubicacion
     const dataChofer = {
-      ubicacionActual: ubicacion || chofer.ubicacionActual,
+      ubicacionActual: ubicacionReal || chofer.ubicacionActual,
       ultimoReporteAt: fecha,
     }
-    const [viajesChoferRestantes, viajesCamionRestantes] = await Promise.all([
-      tx.viaje.count({ where: { choferId: chofer.id, estadoLogistico: 'EN_CURSO', ...tieneTrabajoLogisticoPendienteWhere } }),
-      tx.viaje.count({
-        where: {
-          estadoLogistico: 'EN_CURSO',
-          ...tieneTrabajoLogisticoPendienteWhere,
-          OR: [
-            { camionId: viaje.camionId },
-            { unidades: { some: { camionId: viaje.camionId } } }
-          ]
-        }
-      }),
+    // Un retorno abierto cuenta como trabajo: el chofer sigue en la via.
+    const [viajesChoferRestantes, viajesCamionRestantes, retornosChofer] = await Promise.all([
+      tx.viaje.count({ where: { choferId: chofer.id, ...ocupaRecursosWhere } }),
+      tx.viaje.count({ where: { AND: [ocupaRecursosWhere, deUnidadWhere(viaje.camionId)] } }),
+      tx.viaje.count({ where: { choferId: chofer.id, ...retornoAbiertoWhere } }),
     ])
+    const esperaSinRetorno = tipoReporte === 'ESPERANDO_INSTRUCCIONES' && retornosChofer === 0
 
-    if (tipoReporte === 'LIBRE' || tipoReporte === 'ESPERANDO_INSTRUCCIONES' || viajesChoferRestantes === 0) {
+    if (retornoAbierto) {
+      // La sede elegida es el destino, no donde esta: no se marca como si ya hubiera llegado.
+      dataChofer.estado = 'EN_RUTA'
+      dataChofer.ubicacionActual = ubicacion ? `Retornando a ${ubicacion}` : 'Retornando'
+    } else if (tipoReporte === 'LIBRE' || esperaSinRetorno || viajesChoferRestantes === 0) {
       dataChofer.estado = 'DISPONIBLE'
       if (tipoReporte === 'LIBRE') dataChofer.ubicacionActual = ubicacion || 'Sede Barquisimeto'
     }
@@ -164,9 +188,10 @@ const aplicarReporteChofer = async ({
     await tx.camion.updateMany({
       where: { id: { in: unidadIds }, estado: { not: 'EN_TALLER' } },
       data: {
-        ubicacionActual: ubicacion || chofer.ubicacionActual,
-        estado:
-          tipoReporte === 'LIBRE' || tipoReporte === 'ESPERANDO_INSTRUCCIONES' || viajesCamionRestantes === 0
+        ubicacionActual: retornoAbierto ? dataChofer.ubicacionActual : (ubicacionReal || chofer.ubicacionActual),
+        estado: retornoAbierto
+          ? 'EN_RUTA'
+          : tipoReporte === 'LIBRE' || esperaSinRetorno || viajesCamionRestantes === 0
             ? 'DISPONIBLE'
             : undefined,
       },
@@ -183,7 +208,7 @@ const aplicarReporteChofer = async ({
           })
         : 0
 
-    return { reporte, viajesCompletados, viajesPendientesLiquidacion }
+    return { reporte, viajesCompletados, viajesPendientesLiquidacion, retornoAbierto }
   })
 
   if (socketIO) {
@@ -214,6 +239,16 @@ const aplicarReporteChofer = async ({
       })
     }
 
+    if (retornoAbierto) {
+      socketIO.emit('operaciones:alerta', {
+        tipo: 'CHOFER_RETORNANDO',
+        mensaje: `${chofer.nombre} va retornando${ubicacion ? ` a ${ubicacion}` : ''} (${viaje.codigo})`,
+        chofer: { id: chofer.id, nombre: chofer.nombre },
+        viaje: { id: viaje.id, codigo: viaje.codigo },
+        ubicacion,
+      })
+    }
+
     if (tipoReporte === 'LIBRE') {
       socketIO.emit('operaciones:alerta', {
         tipo: 'CHOFER_LIBRE',
@@ -225,7 +260,7 @@ const aplicarReporteChofer = async ({
     }
   }
 
-  return { reporte, viajesCompletados, viajesPendientesLiquidacion, paradaIdFinal, estadoParadaFinal }
+  return { reporte, viajesCompletados, viajesPendientesLiquidacion, paradaIdFinal, estadoParadaFinal, retornoAbierto }
 }
 
 module.exports = { aplicarReporteChofer }

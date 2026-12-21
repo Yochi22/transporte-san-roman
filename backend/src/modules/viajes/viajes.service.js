@@ -1,4 +1,5 @@
 const prisma = require('../../config/database')
+const { ocupaRecursosWhere, deUnidadWhere, cerrarRetornos } = require('../../utils/retorno')
 const { generarCodigoViaje } = require('../../utils/generarCodigo')
 const { choferPanelSelect, camionPanelSelect, reportePanelSelect } = require('../../utils/prismaSelects')
 const { construirRangoPeriodo } = require('../../utils/rangoFechas')
@@ -322,6 +323,8 @@ const crear = async (datos, creadoPorId) => {
 
   await prisma.camion.updateMany({ where: { id: { in: unidadIds } }, data: { estado: 'EN_RUTA' } })
   await prisma.chofer.update({ where: { id: choferId }, data: { estado: 'EN_RUTA' } })
+  // Si el chofer o alguna unidad venia retornando, ese retorno termina aqui.
+  await cerrarRetornos(prisma, { choferId, unidadIds, motivo: 'NUEVO_VIAJE' })
 
   return obtener(viaje.id)
 }
@@ -365,6 +368,7 @@ const agregarTramo = async (id, datos) => {
     })
     await tx.camion.updateMany({ where: { id: { in: tripUnitIds(viaje) } }, data: { estado: 'EN_RUTA' } })
     await tx.chofer.update({ where: { id: viaje.choferId }, data: { estado: 'EN_RUTA' } })
+    await cerrarRetornos(tx, { choferId: viaje.choferId, unidadIds: tripUnitIds(viaje), motivo: 'NUEVO_VIAJE' })
   })
 
   const actualizado = await obtener(id)
@@ -430,6 +434,7 @@ const actualizarParada = async (viajeId, paradaId, estado) => {
       await tx.viaje.update({ where: { id: viajeId }, data: { estadoLogistico: 'EN_CURSO', fechaCierre: null } })
       await tx.camion.updateMany({ where: { id: { in: unidadIds }, estado: { not: 'EN_TALLER' } }, data: { estado: 'EN_RUTA' } })
       await tx.chofer.update({ where: { id: viaje.choferId }, data: { estado: 'EN_RUTA' } })
+      await cerrarRetornos(tx, { viajeIds: [viajeId], motivo: 'NUEVO_VIAJE' })
     } else {
       await tx.viaje.update({ where: { id: viajeId }, data: { estadoLogistico: 'EN_CURSO', fechaCierre: viaje.fechaCierre || new Date() } })
       await recalcularEstadoRecursos(tx, viaje.choferId, unidadIds, obtenerUltimaUbicacionLogistica(viaje))
@@ -538,6 +543,7 @@ const actualizarRuta = async (viajeId, paradasInput) => {
       const unidadIds = tripUnitIds(viaje)
       await tx.camion.updateMany({ where: { id: { in: unidadIds }, estado: { not: 'EN_TALLER' } }, data: { estado: 'EN_RUTA' } })
       await tx.chofer.update({ where: { id: viaje.choferId }, data: { estado: 'EN_RUTA' } })
+      await cerrarRetornos(tx, { viajeIds: [viajeId], motivo: 'NUEVO_VIAJE' })
     }
   })
 
@@ -686,7 +692,7 @@ const cerrar = async (id, soloLogistica = false, numeroGuia = null) => {
 const recalcularEstadoRecursos = async (tx, choferId, camionIds, ubicacion = null) => {
   const unidadIds = Array.isArray(camionIds) ? camionIds : [camionIds]
   const [viajesChofer, camiones] = await Promise.all([
-    tx.viaje.count({ where: { choferId, estadoLogistico: 'EN_CURSO', ...tieneTrabajoLogisticoPendienteWhere } }),
+    tx.viaje.count({ where: { choferId, ...ocupaRecursosWhere } }),
     tx.camion.findMany({ where: { id: { in: unidadIds } }, select: { id: true, estado: true } })
   ])
 
@@ -697,16 +703,8 @@ const recalcularEstadoRecursos = async (tx, choferId, camionIds, ubicacion = nul
 
   const disponibles = camiones.filter((camion) => camion.estado !== 'EN_TALLER').map((camion) => camion.id)
   for (const camionId of disponibles) {
-    const viajesCamion = await tx.viaje.count({
-      where: {
-        estadoLogistico: 'EN_CURSO',
-        ...tieneTrabajoLogisticoPendienteWhere,
-        OR: [
-          { camionId },
-          { unidades: { some: { camionId } } }
-        ]
-      }
-    })
+    // Un retorno abierto tambien la mantiene EN_RUTA.
+    const viajesCamion = await tx.viaje.count({ where: { AND: [ocupaRecursosWhere, deUnidadWhere(camionId)] } })
     await tx.camion.update({
       where: { id: camionId },
       data: { estado: viajesCamion > 0 ? 'EN_RUTA' : 'DISPONIBLE', ubicacionActual: ubicacion || undefined }

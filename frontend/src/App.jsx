@@ -45,6 +45,7 @@ import {
   Search,
   Send,
   Truck,
+  Undo2,
   Trash2,
   User,
   UserX,
@@ -509,13 +510,21 @@ function Monitor({
     })
   })
   const unidadesEnViaje = new Set(camionViajeMap.keys())
+  // Unidades que vuelven a la base: ya no estan "en viaje" ni disponibles.
+  const camionRetornoMap = new Map()
+  ;(data.retornando || []).forEach((viaje) => {
+    tripUnitIds(viaje).forEach((camionId) => {
+      if (!unidadesEnViaje.has(camionId) && !camionRetornoMap.has(camionId)) camionRetornoMap.set(camionId, viaje)
+    })
+  })
   // La disponibilidad de la flota cuenta solo unidades con motor (chuto,
   // toronto, NPR); los remolques viajan enganchados y no se cuentan aqui,
   // aunque siguen apareciendo en sus viajes y en el resto del panel.
   const flotaConMotor = flota.filter(tieneMotor)
   const enViaje = flotaConMotor.filter((camion) => unidadesEnViaje.has(camion.id)).length
   const enTaller = flota.filter((camion) => camion.estado === 'EN_TALLER').length
-  const disponibles = flotaConMotor.filter((camion) => !unidadesEnViaje.has(camion.id) && camion.estado !== 'EN_TALLER')
+  const retornandoFlota = flotaConMotor.filter((camion) => camionRetornoMap.has(camion.id) && camion.estado !== 'EN_TALLER')
+  const disponibles = flotaConMotor.filter((camion) => !unidadesEnViaje.has(camion.id) && !camionRetornoMap.has(camion.id) && camion.estado !== 'EN_TALLER')
   const ubicacionDeFlota = (camion) => camion.ubicacionReportada ?? camion.ubicacionActual
   const contarPorUbicacion = (nombre) => disponibles.filter((camion) => normalize(ubicacionDeFlota(camion)) === normalize(nombre)).length
   const esOtraUbicacion = (camion) => !UBICACIONES_DISPONIBLE.some((nombre) => normalize(ubicacionDeFlota(camion)) === normalize(nombre))
@@ -525,6 +534,7 @@ function Monitor({
 
   const listaSeleccion = (() => {
     if (seleccionFlota === 'viaje') return flotaConMotor.filter((camion) => unidadesEnViaje.has(camion.id))
+    if (seleccionFlota === 'retorno') return retornandoFlota
     if (seleccionFlota === 'taller') return flota.filter((camion) => camion.estado === 'EN_TALLER')
     if (seleccionFlota === 'otra') return disponibles.filter(esOtraUbicacion)
     if (seleccionFlota) return disponibles.filter((camion) => normalize(ubicacionDeFlota(camion)) === normalize(seleccionFlota))
@@ -557,13 +567,21 @@ function Monitor({
 
       <section className="space-y-2">
         <SectionTitle title="Disponibilidad de la flota" />
-        <div className="grid gap-3 sm:grid-cols-3 xl:grid-cols-5">
+        <div className="grid gap-3 sm:grid-cols-3 xl:grid-cols-6">
           <Metric
             title="Unidades en viaje"
             value={enViaje}
             icon={Route}
             active={seleccionFlota === 'viaje'}
             onClick={() => alternarSeleccion('viaje')}
+          />
+          <Metric
+            title="Retornando"
+            value={retornandoFlota.length}
+            icon={Undo2}
+            tone="blue"
+            active={seleccionFlota === 'retorno'}
+            onClick={() => alternarSeleccion('retorno')}
           />
           {UBICACIONES_DISPONIBLE.map((nombre) => (
             <Metric
@@ -587,7 +605,7 @@ function Monitor({
         {seleccionFlota && (
           <div className="overflow-hidden rounded-md border border-neutral-200 bg-white">
             {listaSeleccion.map((camion) => {
-              const viaje = camionViajeMap.get(camion.id)
+              const viaje = camionViajeMap.get(camion.id) || camionRetornoMap.get(camion.id)
               return (
                 <button
                   key={camion.id}
@@ -599,7 +617,7 @@ function Monitor({
                   <div className="min-w-0">
                     <p className="truncate text-sm font-medium">{vehicleLabel(camion)}</p>
                     <p className="truncate text-xs text-neutral-500">
-                      {viaje ? `${viaje.codigo} - ${viaje.chofer?.nombre || 'Sin chofer'}` : formatUnitDrivers(camion)}
+                      {viaje ? `${viaje.codigo} - ${viaje.chofer?.nombre || 'Sin chofer'}${estaRetornando(viaje) ? ` - ${textoRetorno(viaje)}` : ''}` : formatUnitDrivers(camion)}
                     </p>
                   </div>
                   {viaje && <ChevronRight className="shrink-0 text-neutral-400" size={18} />}
@@ -1268,7 +1286,11 @@ function TripList({ title, viajes, onSelect, actions = null }) {
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-medium">{viaje.codigo} <span className="font-normal text-neutral-400">- Agendado: {formatDate(viaje.createdAt)}</span></p>
               <p className="truncate text-xs text-neutral-500">{companyName(viaje)} - {viaje.chofer?.nombre || 'Sin chofer'} - {formatRoute(viaje)}</p>
-              <p className="mt-0.5 truncate text-xs text-neutral-400">{tripLastReportSummary(viaje)}</p>
+              {estaRetornando(viaje) ? (
+                <p className="mt-0.5 flex items-center gap-1 truncate text-xs font-medium text-sky-700"><Undo2 size={12} className="shrink-0" /> {textoRetorno(viaje)}</p>
+              ) : (
+                <p className="mt-0.5 truncate text-xs text-neutral-400">{tripLastReportSummary(viaje)}</p>
+              )}
             </div>
             <div className="hidden text-right sm:block">
               <p className="text-sm font-medium">{ves(balance(viaje))}</p>
@@ -1775,7 +1797,7 @@ function DespachoView({ choferes, camiones, empresas, viajesPendientes, onDone }
   )
   const otrasUnidadesOpciones = useMemo(
     () => camiones
-      .filter((camion) => camion.activo !== false && (camion.estadoCalculado || camion.estado) === 'DISPONIBLE')
+      .filter((camion) => camion.activo !== false && ['DISPONIBLE', 'RETORNANDO'].includes(camion.estadoCalculado || camion.estado))
       .filter((camion) => !form.camionIds.includes(camion.id))
       .filter((camion) => !unidadesAsignadas.some((asignada) => asignada.id === camion.id))
       .map((camion) => {
@@ -4151,6 +4173,15 @@ function ViajeDrawer({ viaje, isAdmin, empresas, onClose, onDone }) {
             <Fact icon={Banknote} label="Disponible en Bs" value={ves(balance(viaje))} />
           </section>
           {viaje.numeroGuia && <Banner tone="neutral" icon={FileCheck} text={`Guia entregada: ${viaje.numeroGuia}`} />}
+          {viaje.retornoInicioAt && (
+            <div className={`flex items-start gap-2 rounded-md border px-3 py-2 text-[13px] ${estaRetornando(viaje) ? 'border-sky-200 bg-sky-50 text-sky-800' : 'border-neutral-200 bg-neutral-50 text-neutral-700'}`}>
+              <Undo2 size={16} className="mt-0.5 shrink-0" />
+              <div className="min-w-0">
+                <p className="font-medium">{textoRetorno(viaje)}</p>
+                {viaje.retornoFinAt && <p className="text-xs">Salio de regreso: {formatDate(viaje.retornoInicioAt)}</p>}
+              </div>
+            </div>
+          )}
 
           <GpsMap truckIds={gpsTruckIds} initialPositions={gpsInitialPositions} />
 
@@ -5007,6 +5038,20 @@ function hasPendingLogistics(viaje) {
   return (viaje.paradas || []).some((parada) => parada.estado !== 'COMPLETADA')
 }
 
+// "Retornando a TSR1 desde 21/12 3:10 p. m.", o como termino el retorno.
+function textoRetorno(viaje) {
+  if (!viaje?.retornoInicioAt) return ''
+  if (!viaje.retornoFinAt) return `Retornando${viaje.retornoDestino ? ` a ${viaje.retornoDestino}` : ''} desde ${formatDate(viaje.retornoInicioAt)}`
+  if (viaje.retornoCierre === 'NUEVO_VIAJE') return `Retorno cerrado por un viaje nuevo (${formatDate(viaje.retornoFinAt)})`
+  return `Retorno: llego${viaje.retornoDestino ? ` a ${viaje.retornoDestino}` : ''} el ${formatDate(viaje.retornoFinAt)}`
+}
+
+// Retorno a la base abierto: el chofer termino todas las paradas, marco
+// "Inicio el retorno" y aun no marca "Llegamos / Disponible".
+function estaRetornando(viaje) {
+  return Boolean(viaje?.retornoInicioAt && !viaje.retornoFinAt && viaje.estadoLogistico !== 'CANCELADO')
+}
+
 function isOperationallyActive(viaje) {
   return viaje.estadoLogistico === 'EN_CURSO' && hasPendingLogistics(viaje)
 }
@@ -5044,6 +5089,9 @@ function buildOperationalStatusMaps(viajesActivos) {
 }
 
 function getTripOperationalStatus(viaje) {
+  if (estaRetornando(viaje)) {
+    return { estado: 'RETORNANDO', timestamp: new Date(viaje.retornoInicioAt).getTime() }
+  }
   const reporte = viaje.reportes?.find((item) => item.tipoReporte !== 'NOVEDAD') || null
   const mensaje = normalize(reporte?.mensajeOriginal)
   const timestamp = new Date(reporte?.createdAt || viaje.updatedAt || viaje.createdAt || 0).getTime()
@@ -5093,7 +5141,8 @@ function buildOperationalData({ viajes, choferes, camiones, retornables = [], qu
   const liquidados = filteredViajes.filter((viaje) => viaje.estadoFinanciero === 'LIQUIDADO')
   const esperando = activos.filter((viaje) => viaje.reportes?.some((reporte) => reporte.tipoReporte === 'ESPERANDO_INSTRUCCIONES'))
   const activosGlobales = viajes.filter(isOperationallyActive)
-  const estadosOperativos = buildOperationalStatusMaps(activosGlobales)
+  const retornando = filteredViajes.filter(estaRetornando)
+  const estadosOperativos = buildOperationalStatusMaps([...activosGlobales, ...viajes.filter(estaRetornando)])
   const estadosChoferes = estadosOperativos.choferes
   const estadosCamiones = estadosOperativos.camiones
 
@@ -5151,6 +5200,7 @@ function buildOperationalData({ viajes, choferes, camiones, retornables = [], qu
 
   return {
     activos,
+    retornando,
     pendientesLiquidacion,
     completados,
     liquidados,
@@ -5337,6 +5387,7 @@ function unidadesParaMapa(data) {
   const camiones = data.camionesActivosTodos || []
   const porId = new Map(camiones.map((camion) => [camion.id, camion]))
   const viajeDe = (camion) => data.activos.find((item) => tripUnitIds(item).includes(camion.id))
+    || (data.retornando || []).find((item) => tripUnitIds(item).includes(camion.id))
   const choferIds = (camion) => (camion.choferesAsignados || []).map((asignacion) => asignacion.chofer?.id || asignacion.choferId).filter(Boolean)
   const etiquetaDe = (camion) => {
     const placas = [camion.placaChuto && `Chuto ${camion.placaChuto}`, camion.placaFurgon && `Furgon ${camion.placaFurgon}`].filter(Boolean).join(' · ')
@@ -5357,7 +5408,11 @@ function unidadesParaMapa(data) {
       id: camion.id,
       etiqueta: etiquetaDe(camion),
       chofer: viaje?.chofer?.nombre || formatUnitDrivers(camion),
-      estado: camion.estado === 'EN_TALLER' ? 'En taller' : viaje ? `En viaje ${viaje.codigo}` : 'Disponible',
+      estado: camion.estado === 'EN_TALLER'
+        ? 'En taller'
+        : viaje && estaRetornando(viaje)
+          ? `Retornando${viaje.retornoDestino ? ` a ${viaje.retornoDestino}` : ''} (${viaje.codigo})`
+          : viaje ? `En viaje ${viaje.codigo}` : 'Disponible',
       gps: camion.posicionGps,
       acompanan: acompanan.map(etiquetaDe).sort(),
       acompananTitulo: viaje ? 'Viaja con' : 'Unidades del chofer',
@@ -5468,6 +5523,7 @@ function resourceStatusClass(value) {
   if (key === 'descarga lista') return 'bg-lime-50 text-lime-700'
   if (key === 'esperando') return 'bg-orange-50 text-orange-700'
   if (key === 'pernocta') return 'bg-indigo-50 text-indigo-700'
+  if (key === 'retornando') return 'bg-sky-50 text-sky-700'
   if (key === 'en ruta') return 'bg-neutral-100 text-neutral-700'
   return 'bg-neutral-100 text-neutral-700'
 }

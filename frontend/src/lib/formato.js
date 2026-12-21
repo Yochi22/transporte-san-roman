@@ -31,6 +31,7 @@ export function labelReporte(tipo) {
     ESPERANDO_INSTRUCCIONES: 'Esperando',
     EN_PERNOCTA: 'Pernocta',
     EN_RUTA: 'En ruta',
+    RETORNANDO: 'Retornando',
     NOVEDAD: 'Novedad',
   }
   return labels[tipo] || formatStatus(tipo)

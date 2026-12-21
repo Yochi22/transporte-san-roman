@@ -219,7 +219,8 @@ export default function ChoferApp({ usuario, onSesionCerrada }) {
       await notifyError('Aun hay reportes guardados sin enviar. Espera a tener mejor senal e intentalo de nuevo.')
       return
     }
-    const yaSubida = Boolean(viaje.relacionGastosSubidaAt)
+    // Un viaje liquidado mientras el chofer retornaba ya no recibe la foto.
+    const yaSubida = Boolean(viaje.relacionGastosSubidaAt) || viaje.estadoFinanciero === 'LIQUIDADO'
     const archivo = fotosGastos[viaje.id]
     if (!yaSubida && !archivo) {
       await notifyError('Adjunta la foto de la relacion de gastos antes de marcarte disponible.')
@@ -419,6 +420,8 @@ export default function ChoferApp({ usuario, onSesionCerrada }) {
 const DIAS_ESPERA_CIERRE_CHOFER = 3
 
 function grupoViajeChofer(viaje, { controlesAbiertos = [], ultimoLibreAt = 0, ahora = 0 } = {}) {
+  // Mientras retorna a la base el viaje sigue en curso: el chofer aun va en la via.
+  if (viaje.retornoInicioAt && !viaje.retornoFinAt) return 'EN_CURSO'
   const paradas = viaje.paradas || []
   const todasCompletas = paradas.length > 0 && paradas.every((parada) => parada.estado === 'COMPLETADA')
   if (!todasCompletas) return 'EN_CURSO'

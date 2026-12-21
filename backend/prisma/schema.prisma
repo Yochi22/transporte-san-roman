@@ -92,6 +92,7 @@ enum TipoReporte {
   EN_PERNOCTA
   DESCARGADO
   ESPERANDO_INSTRUCCIONES
+  RETORNANDO
   LIBRE
   NOVEDAD
   OTRO
@@ -343,6 +344,16 @@ model Viaje {
   // poder servirla y para la depuracion automatica tras liquidar.
   relacionGastosArchivo  String?   @map("relacion_gastos_archivo")
   relacionGastosSubidaAt DateTime? @map("relacion_gastos_subida_at")
+
+  // Retorno a la base despues de la ultima descarga. Abierto mientras
+  // retornoInicioAt tenga valor y retornoFinAt sea null; mientras tanto el
+  // chofer y sus unidades siguen EN_RUTA. Se cierra con "Llegamos /
+  // Disponible" (retornoCierre LLEGADA) o al agendarles otro viaje
+  // (NUEVO_VIAJE). retornoDestino es la sede elegida; al llegar, la sede real.
+  retornoInicioAt DateTime? @map("retorno_inicio_at")
+  retornoDestino  String?   @map("retorno_destino")
+  retornoFinAt    DateTime? @map("retorno_fin_at")
+  retornoCierre   String?   @map("retorno_cierre")
 
   empresa   Empresa?        @relation(fields: [empresaId], references: [id], onDelete: SetNull)
   camion    Camion          @relation(fields: [camionId], references: [id])

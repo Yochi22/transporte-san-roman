@@ -31,6 +31,12 @@ const REGLAS_OPERATIVAS = [
     frases: ['voy a dormir', 'me quede a dormir', 'pare por hoy', 'guarde el carro'],
   },
   {
+    // Va otra vez a la base despues de la ultima descarga. Va antes de LIBRE:
+    // "regresando a tsr" es un retorno, "llegue a tsr" es estar disponible.
+    tipo: 'RETORNANDO',
+    frases: ['de regreso', 'regresando', 'retornando', 'de retorno', 'de vuelta', 'devolviendome', 'devolviendonos', 'voy pa tsr', 'voy para tsr', 'vamos para tsr', 'rumbo a tsr'],
+  },
+  {
     tipo: 'LIBRE',
     ubicacion: 'Sede Barquisimeto',
     frases: ['en transporte san roman', 'llegando a transporte san roman', 'llegue a transporte san roman', 'en tsr', 'llegando a tsr', 'llegue a tsr'],
@@ -42,4 +48,25 @@ const describirVocabulario = () =>
     (regla) => `- ${regla.frases.join(', ')} => ${regla.tipo}${regla.estadoParada ? ` / ${regla.estadoParada}` : ''}`
   ).join('\n')
 
-module.exports = { REGLAS_OPERATIVAS, describirVocabulario }
+const normalizarTexto = (valor = '') => valor.toString().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+
+const REGLA_RETORNO = REGLAS_OPERATIVAS.find((regla) => regla.tipo === 'RETORNANDO')
+// Si en el mismo mensaje dice que termino la descarga, primero cuenta la
+// descarga (el retorno lo marca despues): no se pierde la parada.
+const terminaDescarga = (texto) => /descargu|descarga lista|lista la descarga|quede vacio|termine descarga|entrega lista/.test(normalizarTexto(texto))
+const esRetorno = (texto) => {
+  const t = normalizarTexto(texto)
+  if (terminaDescarga(t)) return false
+  return REGLA_RETORNO.frases.some((frase) => t.includes(frase))
+}
+
+// Sede a la que retorna, si la nombra. Mismos nombres que la app del chofer.
+const destinoRetorno = (texto) => {
+  const t = normalizarTexto(texto)
+  if (/\bcagua\b/.test(t)) return 'Estacionamiento Cagua'
+  if (/\btsr\s*2\b/.test(t)) return 'TSR2'
+  if (/\btsr\s*1\b/.test(t) || /\btsr\b/.test(t) || t.includes('transporte san roman')) return 'TSR1'
+  return null
+}
+
+module.exports = { REGLAS_OPERATIVAS, describirVocabulario, esRetorno, destinoRetorno, terminaDescarga }

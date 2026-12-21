@@ -68,5 +68,8 @@ export const aplicarPendiente = (viajes, pendiente) => viajes.map((viaje) => {
     createdAt: pendiente.ocurridoAt,
     pendiente: true,
   }
-  return { ...viaje, paradas, reportes: [reporte, ...(viaje.reportes || [])] }
+  const retorno = tipoReporte === 'RETORNANDO'
+    ? { retornoInicioAt: viaje.retornoInicioAt && !viaje.retornoFinAt ? viaje.retornoInicioAt : pendiente.ocurridoAt, retornoDestino: ubicacion || null, retornoFinAt: null }
+    : {}
+  return { ...viaje, ...retorno, paradas, reportes: [reporte, ...(viaje.reportes || [])] }
 })

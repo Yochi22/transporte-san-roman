@@ -2,8 +2,9 @@ const prisma = require('../../config/database')
 const { aplicarReporteChofer } = require('../../services/reportes/aplicarReporte.service')
 const combustibleService = require('../combustible/combustible.service')
 const { guardarArchivo, eliminarArchivo } = require('../../utils/almacenamientoRelacionGastos')
+const { retornoAbiertoWhere } = require('../../utils/retorno')
 
-const TIPOS_VALIDOS = new Set(['LLEGADA', 'CARGANDO', 'DESCARGADO', 'ESPERANDO_DOCUMENTOS', 'EN_RUTA', 'ESPERANDO_INSTRUCCIONES', 'LIBRE', 'NOVEDAD', 'OTRO'])
+const TIPOS_VALIDOS = new Set(['LLEGADA', 'CARGANDO', 'DESCARGADO', 'ESPERANDO_DOCUMENTOS', 'EN_RUTA', 'ESPERANDO_INSTRUCCIONES', 'RETORNANDO', 'LIBRE', 'NOVEDAD', 'OTRO'])
 // Pasos que solo marcan una hora en la parada, sin cambiar su estado.
 const TIPOS_SOLO_HORA = new Set(['LLEGADA', 'ESPERANDO_DOCUMENTOS', 'EN_RUTA'])
 const ESTADOS_PARADA_VALIDOS = new Set(['EN_CURSO', 'COMPLETADA'])
@@ -56,6 +57,9 @@ const viajeChoferSelect = {
   },
   estadoFinanciero: true,
   relacionGastosSubidaAt: true,
+  retornoInicioAt: true,
+  retornoDestino: true,
+  retornoFinAt: true,
 }
 
 // El chofer solo debe ver la etapa actual (y las ya completadas). Las etapas
@@ -98,7 +102,9 @@ const obtenerMiViaje = async (choferId) => {
     select: { id: true, nombre: true, telefono: true, ubicacionActual: true },
   })
   const viajes = await prisma.viaje.findMany({
-    where: { choferId, estadoLogistico: 'EN_CURSO' },
+    // Un viaje liquidado mientras el chofer aun retorna le sigue apareciendo
+    // hasta que marque "Llegamos / Disponible".
+    where: { choferId, OR: [{ estadoLogistico: 'EN_CURSO' }, { estadoLogistico: { not: 'CANCELADO' }, ...retornoAbiertoWhere }] },
     orderBy: { createdAt: 'asc' },
     select: viajeChoferSelect,
   })
@@ -142,17 +148,23 @@ const registrarReporte = async ({ choferId, viajeId, paradaId, tipoReporte, esta
   if (tipoReporte === 'LIBRE' && !ubicacion?.trim()) {
     throw { status: 400, message: 'Escribe donde quedaron disponibles' }
   }
+  if (tipoReporte === 'RETORNANDO' && !ubicacion?.trim()) {
+    throw { status: 400, message: 'Elige a que sede retornas' }
+  }
   if (estadoParada && !ESTADOS_PARADA_VALIDOS.has(estadoParada)) {
     throw { status: 400, message: 'Estado de parada invalido' }
   }
 
   const chofer = await prisma.chofer.findUniqueOrThrow({ where: { id: choferId } })
   const viaje = await prisma.viaje.findFirst({
-    where: { id: viajeId, choferId, estadoLogistico: 'EN_CURSO' },
+    where: { id: viajeId, choferId, OR: [{ estadoLogistico: 'EN_CURSO' }, { estadoLogistico: { not: 'CANCELADO' }, ...retornoAbiertoWhere }] },
     include: { paradas: { orderBy: { orden: 'asc' } }, unidades: true },
   })
   if (!viaje) {
     throw { status: 404, message: 'El viaje no existe o ya no esta en curso' }
+  }
+  if (tipoReporte === 'RETORNANDO' && viaje.paradas.some((parada) => parada.estado !== 'COMPLETADA')) {
+    throw { status: 409, message: 'Termina la descarga antes de iniciar el retorno' }
   }
 
   let paradaIdFinal = null
@@ -175,7 +187,8 @@ const registrarReporte = async ({ choferId, viajeId, paradaId, tipoReporte, esta
   const mensajeOriginal = mensaje?.trim()
     || TEXTO_POR_DEFECTO[`${tipoReporte}:${estadoParadaFinal}`]
     || TEXTO_POR_DEFECTO[tipoReporte]
-    || (tipoReporte === 'LIBRE' ? `Disponible: ${ubicacion.trim()}` : 'Reporte enviado desde la app')
+    || (tipoReporte === 'LIBRE' ? `Disponible: ${ubicacion.trim()}` : null)
+    || (tipoReporte === 'RETORNANDO' ? `Retornando a ${ubicacion.trim()}` : 'Reporte enviado desde la app')
 
   return aplicarReporteChofer({
     fecha: resolverFechaReporte(ocurridoAt, viaje),

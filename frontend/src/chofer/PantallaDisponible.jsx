@@ -2,11 +2,16 @@ import { useEffect, useMemo, useState } from 'react'
 import { Camera, Check, ChevronLeft } from 'lucide-react'
 import { UBICACIONES_DISPONIBLE } from '../lib/formato'
 
-// "Regresamos / Disponible": dos pasos (foto de la relacion de gastos y
+// "Llegamos / Disponible": dos pasos (foto de la relacion de gastos y
 // ubicacion) y un boton para confirmar. Necesita senal porque sube la foto.
+// Si el viaje ya se liquido mientras retornaba, la foto ya no hace falta.
 export default function PantallaDisponible({ viaje, archivo, onArchivo, bloqueado, onVolver, onConfirmar }) {
-  const [ubicacion, setUbicacion] = useState(UBICACIONES_DISPONIBLE[0])
-  const yaSubida = Boolean(viaje.relacionGastosSubidaAt)
+  const retornando = Boolean(viaje.retornoInicioAt && !viaje.retornoFinAt)
+  const [ubicacion, setUbicacion] = useState(
+    retornando && UBICACIONES_DISPONIBLE.includes(viaje.retornoDestino) ? viaje.retornoDestino : UBICACIONES_DISPONIBLE[0]
+  )
+  const sinFoto = viaje.estadoFinanciero === 'LIQUIDADO'
+  const yaSubida = Boolean(viaje.relacionGastosSubidaAt) || sinFoto
   const vistaPrevia = useMemo(() => (archivo ? URL.createObjectURL(archivo) : null), [archivo])
   useEffect(() => () => { if (vistaPrevia) URL.revokeObjectURL(vistaPrevia) }, [vistaPrevia])
   const listo = yaSubida || Boolean(archivo)
@@ -18,14 +23,14 @@ export default function PantallaDisponible({ viaje, archivo, onArchivo, bloquead
           <ChevronLeft size={20} aria-hidden="true" />
         </button>
         <div className="min-w-0">
-          <p className="truncate font-tsr text-lg font-bold text-white">Regresamos / Disponible</p>
+          <p className="truncate font-tsr text-lg font-bold text-white">{retornando ? 'Llegamos / Disponible' : 'Regresamos / Disponible'}</p>
           <p className="truncate text-xs text-tsr-navy-line">{viaje.codigo} · {viaje.empresa?.nombre || 'Sin empresa'}</p>
         </div>
       </header>
 
       <main className="mx-auto max-w-lg">
         <div className="flex flex-col gap-3.5 px-4 py-4">
-          <section className="flex flex-col gap-3 rounded-2xl border border-stone-200 bg-white p-4">
+          {!sinFoto && <section className="flex flex-col gap-3 rounded-2xl border border-stone-200 bg-white p-4">
             <p className="flex items-center gap-2.5 font-tsr text-[17px] font-bold">
               <span className="grid h-7 w-7 place-items-center rounded-full bg-tsr-navy text-[13px] text-white">1</span>
               Foto de la relación de gastos
@@ -56,11 +61,11 @@ export default function PantallaDisponible({ viaje, archivo, onArchivo, bloquead
                 <input type="file" accept="image/*" capture="environment" className="sr-only" onChange={(event) => onArchivo(event.target.files?.[0] || null)} />
               </label>
             )}
-          </section>
+          </section>}
 
           <section className="flex flex-col gap-3 rounded-2xl border border-stone-200 bg-white p-4">
             <p className="flex items-center gap-2.5 font-tsr text-[17px] font-bold">
-              <span className="grid h-7 w-7 place-items-center rounded-full bg-tsr-navy text-[13px] text-white">2</span>
+              <span className="grid h-7 w-7 place-items-center rounded-full bg-tsr-navy text-[13px] text-white">{sinFoto ? 1 : 2}</span>
               ¿Dónde quedaste disponible?
             </p>
             <div className="flex flex-col gap-2" role="radiogroup">
@@ -83,7 +88,7 @@ export default function PantallaDisponible({ viaje, archivo, onArchivo, bloquead
             {bloqueado ? 'Enviando...' : 'Confirmar: estoy disponible'}
           </button>
           <p className="-mt-1.5 text-center text-xs text-stone-500">
-            {listo ? 'Necesita señal porque se envía la foto.' : 'Primero toma la foto de la relación de gastos.'}
+            {sinFoto ? 'Necesita señal.' : listo ? 'Necesita señal porque se envía la foto.' : 'Primero toma la foto de la relación de gastos.'}
           </p>
         </div>
       </main>

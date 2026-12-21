@@ -152,6 +152,7 @@ No mezcles procedimientos del modo unificado con el Compose separado sin adaptar
 - `TruckPosition`: una fila por camion; no es historial.
 - `MantenimientoVehiculo`: entradas de taller.
 - `Retornable` y `RetornableMovimiento`: saldo y trazabilidad.
+- `Viaje.retornoInicioAt`/`retornoDestino`/`retornoFinAt`/`retornoCierre`: retorno a la base despues de la ultima descarga. Abierto mientras `retornoInicioAt` tiene valor y `retornoFinAt` es nulo (`utils/retorno.js`, `retornoAbiertoWhere`). `retornoCierre` vale `LLEGADA` o `NUEVO_VIAJE`.
 - `Viaje.relacionGastosArchivo`/`relacionGastosSubidaAt`: nombre del archivo (no la imagen) y fecha de subida de la foto de relacion de gastos. El archivo real vive en `RELACION_GASTOS_PATH` (volumen Docker `relacion_gastos`), nunca en una columna de la base.
 - `ConfiguracionCombustibleCamion`, `TanqueCombustible` y `PuntoCalibracionTanque`: ficha de combustible por unidad (1 o 2 tanques, tabla de calibracion cm->litros, umbrales de rendimiento optimo/deficiente; debajo del deficiente es critico). Solo `ADMIN` la edita.
 - `ControlCombustible` y `EventoCombustible`: un control por unidad entre lectura inicial y final (odometro + varilla por tanque, convertida a litros via interpolacion lineal sobre la tabla de calibracion), con eventos de recarga/transferencia durante el viaje. Una transferencia a otra unidad crea automaticamente el evento espejo en el control de la unidad destino (exige que ese control este `ABIERTO`). Al cerrar se calculan `kmRecorridos`, `consumoNetoLitros`, `rendimientoKmLitro` y `clasificacion`. Independiente de `estadoLogistico`/`estadoFinanciero` del viaje: no bloquea ni depende del cierre/liquidacion.
@@ -168,7 +169,8 @@ Viaje logistico: PENDIENTE | EN_CURSO | COMPLETADO | CANCELADO
 Viaje financiero: PENDIENTE | LIQUIDADO
 Parada: PENDIENTE | EN_CURSO | COMPLETADA
 Reporte: LLEGADA | CARGANDO | EN_RUTA | EN_PERNOCTA | DESCARGADO |
-         ESPERANDO_DOCUMENTOS | ESPERANDO_INSTRUCCIONES | LIBRE | NOVEDAD | OTRO
+         ESPERANDO_DOCUMENTOS | ESPERANDO_INSTRUCCIONES | RETORNANDO | LIBRE |
+         NOVEDAD | OTRO
 Motor: ENCENDIDO | APAGADO
 Retornable: PENDIENTE | PARCIAL | DEVUELTO | AJUSTADO
 Documento (calculado, no se guarda): VENCIDO | POR_VENCER | PROXIMO | VIGENTE | NO_VENCE
@@ -187,7 +189,7 @@ Compatibilidad de empresas: `Viaje.empresaId` y `Parada.empresaSedeId` son nulla
 - El borrado permanente valida dependencias: una unidad o un chofer con historial (viajes, reportes, gastos, taller, retornables o combustible) devuelve 409 y debe inactivarse; nunca se borra en cascada su historial.
 - Un viaje `CANCELADO` es terminal: no admite mover paradas, marcar llegada, editar ruta, cerrar/liquidar, recargar viaticos ni registrar gastos. Un viaje `LIQUIDADO` tampoco admite eliminar gastos.
 - Un camion `EN_TALLER` no puede despacharse.
-- La "Disponibilidad de la flota" del Resumen (en viaje, TSR1, TSR2, Cagua, otra ubicacion) cuenta solo unidades con motor: `CHUTO`, `TORONTO` y `NPR` (`tieneMotor` en `App.jsx`). Furgon, batea y cortinero son remolques: no suman en esas tarjetas, pero siguen en sus viajes, en Recursos y en la tarjeta En taller.
+- La "Disponibilidad de la flota" del Resumen (en viaje, retornando, TSR1, TSR2, Cagua, otra ubicacion; una unidad que retorna no cuenta como disponible) cuenta solo unidades con motor: `CHUTO`, `TORONTO` y `NPR` (`tieneMotor` en `App.jsx`). Furgon, batea y cortinero son remolques: no suman en esas tarjetas, pero siguen en sus viajes, en Recursos y en la tarjeta En taller.
 - Al completar el ultimo mantenimiento, queda `EN_RUTA` si conserva viaje activo; si no, `DISPONIBLE`.
 
 ### Empresas y sedes
@@ -211,6 +213,7 @@ Compatibilidad de empresas: `Viaje.empresaId` y `Parada.empresaSedeId` son nulla
 - Un viaje nuevo, su chofer y sus unidades pasan a `EN_CURSO`/`EN_RUTA`.
 - Continuar un viaje agrega un tramo solo si sigue pendiente de liquidacion, todas las paradas estan completas y conserva exactamente las mismas unidades y empresa. Un viaje historico sin empresa debe adoptar una empresa activa al continuarse.
 - Al completar todas las paradas se liberan recursos, pero el viaje sigue financieramente `PENDIENTE`.
+- Retorno a la base: con todas las paradas completas, el chofer marca "Inicio el retorno" y elige TSR1, TSR2 o Cagua (reporte `RETORNANDO` con esa sede en `ubicacion`; por WhatsApp "vamos de regreso", "regresando a TSR2", etc.). Abre el retorno del viaje y deja chofer y unidades `EN_RUTA` con ubicacion "Retornando a <sede>", aunque el viaje ya no tenga paradas pendientes o el admin lo liquide en el camino. Durante el retorno el chofer sigue reportando (novedad, mensaje, esperando instrucciones) sin quedar disponible. El retorno se cierra con "Llegamos / Disponible" (`LIBRE`, deja la sede real) o al agendarle un viaje nuevo o un tramo a ese chofer o unidades (`cerrarRetornos`, motivo `NUEVO_VIAJE`, la ubicacion pasa a "En ruta"). Un `RETORNANDO` con paradas pendientes se rechaza en la app (409) y por WhatsApp queda solo como reporte. Contar el retorno como trabajo vive en `ocupaRecursosWhere` (`aplicarReporte.service.js` y `recalcularEstadoRecursos`).
 - La ubicacion de chofer y unidades la fija el ultimo reporte ("Disponible: TSR1" la deja en la sede elegida, para las unidades de todos los viajes que cierra). Liquidar un viaje ya terminado no la cambia; solo un cierre que fuerza paradas pendientes usa la ciudad de la ultima descarga. `backend/scripts/corregir_ubicacion_tras_liquidar.js` corrige una sola vez los casos anteriores a este arreglo.
 - Detecta pendiente de liquidacion por `estadoFinanciero=PENDIENTE` y todas las paradas completas; no solo por `estadoLogistico`.
 - Solo se cancela antes de cualquier avance y sin reportes, gastos ni retornables vinculados.
@@ -254,6 +257,7 @@ Compatibilidad de empresas: `Viaje.empresaId` y `Parada.empresaSedeId` son nulla
 - La app muestra cada parada como una etapa: las hechas resumidas, la actual con su lista de pasos y un solo boton grande con el paso que sigue, y las siguientes bloqueadas. La logica vive en `frontend/src/chofer/etapas.js` (`pasosDeParada`, `etapasDelViaje`).
 - Carga: Llegue al sitio, Empieza la carga, Carga terminada, Esperando documentos, En ruta hacia el destino. La parada queda `COMPLETADA` en "Carga terminada" (igual que "carga lista" por WhatsApp); los dos ultimos pasos solo marcan `documentosAt` y `salidaAt` (reportes `ESPERANDO_DOCUMENTOS` y `EN_RUTA` con `paradaId`). La etapa de carga se da por terminada en la app al salir hacia el destino.
 - Descarga: Llegue al sitio, Empieza la descarga, Descarga terminada. Pernocta: Llegue a la pernocta, Sali de la pernocta (`EN_RUTA` sobre una `PERNOCTA` la completa).
+- Con todas las etapas hechas, la tarjeta ofrece "Inicio el retorno" (elige sede) y, mientras retorna, "Llegamos / Disponible" con la sede elegida preseleccionada. "Ya estoy en la sede / Disponible" sigue disponible para quien no retorna. Un viaje en retorno queda en "En curso" y la app lo sigue mostrando aunque ya este liquidado; en ese caso no pide la foto de la relacion de gastos. `RETORNANDO` se guarda en la cola sin senal como los demas botones.
 - Llegada, inicio y espera de documentos son opcionales: junto al boton principal se ofrece "Saltar y marcar" el paso siguiente. Si una etapa posterior ya avanzo, los pasos de la anterior se dan por hechos (viajes cerrados desde el panel o por WhatsApp).
 - La hora programada de carga se muestra solo en viajes agendados desde el 9 de diciembre de 2026 (`HORA_PROGRAMADA_CONFIABLE_DESDE` en `mi.service.js`); antes se guardaba corrida 4 horas.
 - Identidad visual TSR (solo la app del chofer): colores del logo como tokens `tsr-*` en el `@theme` de `frontend/src/index.css` (azul marino para carga y acciones principales, celeste para descarga, rojo para novedad y la linea de la cabecera) y tipografia Barlow Semi Condensed servida desde el propio dominio (`@fontsource`, la CSP no permite fuentes externas). Sus botones llevan `.app-chofer button { font: revert-layer }` porque la regla global `button { font: inherit }` pisaria las clases.
@@ -263,7 +267,7 @@ Compatibilidad de empresas: `Viaje.empresaId` y `Parada.empresaSedeId` son nulla
 - La app abre al instante con lo ultimo guardado en el telefono (`localStorage`, `frontend/src/chofer/sinConexion.js`) y despues actualiza. Un chofer que ya inicio sesion entra aunque no haya senal; el servidor sigue validando la cookie y un 401 lo devuelve al login.
 - Si no hay senal o una solicitud no responde en 15 s, los reportes de botones (llegada, cargando, carga/descarga lista, esperando instrucciones, novedad, reporte escrito) se guardan en una cola en el telefono con su hora real, se reflejan en pantalla y se envian solos, en orden, al volver la senal (evento `online`, cada 30 s o con "Reintentar ahora"). Si hay cola, los reportes nuevos van detras para no desordenar el viaje.
 - Un reporte de la cola que el servidor rechaza (4xx, por ejemplo viaje ya cerrado) se descarta y se le muestra al chofer; uno que falla por red, 429 o 5xx se reintenta.
-- Necesitan senal y no se encolan: "Regresamos / Disponible" (sube la foto de la relacion de gastos) y las acciones de combustible.
+- Necesitan senal y no se encolan: "Llegamos / Disponible" o "Regresamos / Disponible" (sube la foto de la relacion de gastos) y las acciones de combustible.
 - Al cerrar sesion se borran los datos del chofer en el telefono, avisando si quedan reportes sin enviar.
 - Riesgo conocido: si un reporte llego al servidor pero la respuesta se perdio, el reintento lo duplica (no hay identificador de idempotencia). Para estados de parada es inocuo; un reporte de novedad podria verse dos veces.
 
@@ -395,7 +399,7 @@ Autoservicio del chofer (`/api/mi`, rol `CHOFER`, requiere `autenticar` + `soloC
 
 | Metodo y ruta | Funcion |
 |---|---|
-| `GET /api/mi/viaje` | Viaje(s) `EN_CURSO` del chofer autenticado (incluye los ya completados y no liquidados), con paradas y sus reportes recientes. La app los separa en "En curso" (por defecto) y "Por liquidar" con `grupoViajeChofer` en `App.jsx`: un viaje completo sigue en curso mientras tenga un control de combustible abierto, o hasta 3 dias si el chofer aun no marco "Regresamos / Disponible" |
+| `GET /api/mi/viaje` | Viaje(s) `EN_CURSO` del chofer autenticado (incluye los ya completados y no liquidados, y los liquidados con el retorno abierto), con paradas y sus reportes recientes. La app los separa en "En curso" (por defecto) y "Por liquidar" con `grupoViajeChofer` en `App.jsx`: un viaje completo sigue en curso mientras tenga un control de combustible abierto, mientras el retorno siga abierto, o hasta 3 dias si el chofer aun no marco "Regresamos / Disponible" |
 | `POST /api/mi/reportes` | Registra un reporte estructurado (botones, sin IA) para un viaje propio. Acepta `ocurridoAt` (ISO) para reportes guardados sin senal: se usa como hora del reporte, de la llegada y de la parada si esta entre las ultimas 72 horas, no es futura y no es anterior al viaje; si no, se usa la hora del servidor |
 | `POST /api/mi/viaje/:id/relacion-gastos` | Sube/resube la foto de relacion de gastos de un viaje propio, mientras no este liquidado |
 | `GET /api/mi/combustible` | Controles de combustible propios abiertos y unidades disponibles |
@@ -461,7 +465,7 @@ Reglas funcionales:
 
 - El numero debe corresponder a un chofer activo.
 - `TSR` y `Transporte San Roman` representan la sede en Barquisimeto.
-- Se reconocen cargando, carga lista, descargando, descarga lista, pernocta, esperando instrucciones y novedad.
+- Se reconocen cargando, carga lista, descargando, descarga lista, pernocta, esperando instrucciones, retornando y novedad. "Regresando/de regreso a TSR" es `RETORNANDO` (`esRetorno`, `destinoRetorno` en `vocabulario.operativo.js`), no `LIBRE`; "llegue a TSR" sigue siendo `LIBRE`. Si el mismo mensaje dice que termino la descarga, cuenta la descarga.
 - El flujo del chofer no registra gastos; los administra el panel.
 - Si Gemini falla/no esta configurado, existen reglas locales de respaldo.
 - Nunca registres mensajes completos, telefonos completos, QR, audio, fotos, tokens o credenciales.
@@ -1053,6 +1057,15 @@ Para los pasos nuevos del chofer, la migracion esperada es `20261208120000_add_p
 3. Prueba "Saltar y marcar" en la llegada de la descarga.
 4. Termina con "Regresamos / Disponible": la foto se toma desde el recuadro grande y se ve en miniatura antes de confirmar.
 5. Elimina el viaje y chofer de prueba solo si no representan operacion real.
+
+Para el estado Retornando, la migracion esperada es `20261222120000_add_retorno_viaje`. Es aditiva: agrega el valor `RETORNANDO` a `TipoReporte` y las columnas nullable `viajes.retorno_inicio_at`, `retorno_destino`, `retorno_fin_at` y `retorno_cierre`; no rellena datos ni necesita variables nuevas. Despliega migracion, backend y frontend juntos. Validacion especifica tras desplegar:
+
+1. Con un chofer y un viaje de prueba, termina la descarga en la app y usa "Inicio el retorno" eligiendo TSR2: el Resumen muestra la unidad en la tarjeta Retornando (no en TSR2 ni en viaje) y el detalle del viaje dice "Retornando a TSR2 desde ...".
+2. Envia una novedad desde la app: el chofer sigue `EN_RUTA`.
+3. Marca "Llegamos / Disponible": la unidad pasa a la sede elegida y el viaje queda por liquidar.
+4. Repite hasta el retorno y agenda otro viaje a ese chofer: el retorno anterior se cierra solo.
+5. Por WhatsApp prueba "vamos de regreso a tsr2" despues de la descarga y "llegue a tsr" al final.
+6. Elimina los viajes y el chofer de prueba solo si no representan operacion real.
 
 Para la revision y huella de combustible, la migracion esperada es `20261221120000_add_fuel_control_review_audit`. Es aditiva: agrega `controles_combustible.revisado_at`, `revisado_por_id` y `revisado_por_nombre` (nullable), el enum `AccionHuellaCombustible` y la tabla `huellas_control_combustible` con RLS y sin grants a `PUBLIC`/`anon`/`authenticated`. No rellena datos ni necesita variables nuevas. Despliega migracion, backend y frontend juntos: el backend nuevo consulta la tabla al listar controles. Validacion especifica tras desplegar:
 

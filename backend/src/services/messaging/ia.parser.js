@@ -11,6 +11,7 @@ const TIPOS_REPORTE = new Set([
   'DESCARGADO',
   'ESPERANDO_INSTRUCCIONES',
   'EN_PERNOCTA',
+  'RETORNANDO',
   'LIBRE',
   'NOVEDAD',
   'OTRO',
@@ -100,7 +101,7 @@ ${serializarViajes(viajes)}
 Responde UNICAMENTE con un JSON valido, sin texto adicional, sin backticks, sin markdown:
 {
   "viajeId": "uuid del viaje al que pertenece este reporte, null si no se puede inferir con certeza",
-  "tipo": "CARGANDO|EN_RUTA|DESCARGADO|ESPERANDO_INSTRUCCIONES|EN_PERNOCTA|LIBRE|NOVEDAD|OTRO",
+  "tipo": "CARGANDO|EN_RUTA|DESCARGADO|ESPERANDO_INSTRUCCIONES|EN_PERNOCTA|RETORNANDO|LIBRE|NOVEDAD|OTRO",
   "ubicacion": "ciudad o lugar especifico, null si no se menciona",
   "resumen": "maximo 10 palabras de que reporto",
   "paradaId": "uuid de la parada que se esta completando o iniciando, null si no aplica",
@@ -120,6 +121,7 @@ Reglas de parada:
 - "lista la carga" o "ya cargue" implica parada tipo CARGA con estadoParada COMPLETADA.
 - "estoy descargando en X" implica parada tipo DESCARGA en esa ciudad/lugar con estadoParada EN_CURSO.
 - "lista la descarga" o "ya descargue en X" implica parada tipo DESCARGA en esa ciudad/lugar con estadoParada COMPLETADA.
+- "vamos de regreso", "regresando" o "retornando a TSR" despues de descargar es RETORNANDO (todavia no llego): usa el viaje que ya tiene todas sus paradas completas, paradaId null. "llegue a TSR" o "estoy en TSR" es LIBRE.
 - No inventes ids. paradaId debe existir en la lista o ser null.`
 
   try {
@@ -179,6 +181,7 @@ const inferirTipo = (texto) => {
   if (/\b(descargando|descargue|descargué|descargado|entregue|entregué|entregado)\b/.test(t)) return 'DESCARGADO'
   if (/\b(esperando|instrucciones|listo)\b/.test(t)) return 'ESPERANDO_INSTRUCCIONES'
   if (/\b(pernocta|descansando|posada|hotel|pare|paré)\b/.test(t)) return 'EN_PERNOCTA'
+  if (/\b(regreso|regresando|retorno|retornando)\b/.test(t)) return 'RETORNANDO'
   if (/\b(libre|barquisimeto|sede)\b/.test(t)) return 'LIBRE'
   if (/\b(sali|salí|voy|ruta|viajando|carretera)\b/.test(t)) return 'EN_RUTA'
 
@@ -204,6 +207,11 @@ const inferirViajeFallback = (texto, viajes, tipo) => {
 
   if (tipo === 'DESCARGADO') {
     const candidatos = viajes.filter((v) => v.paradas.some((p) => p.tipo === 'DESCARGA' && p.estado === 'EN_CURSO'))
+    if (candidatos.length === 1) return candidatos[0]
+  }
+
+  if (tipo === 'RETORNANDO') {
+    const candidatos = viajes.filter((v) => v.paradas.length > 0 && v.paradas.every((p) => p.estado === 'COMPLETADA'))
     if (candidatos.length === 1) return candidatos[0]
   }
 

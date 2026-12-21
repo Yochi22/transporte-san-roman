@@ -2,6 +2,8 @@ const prisma = require('../../config/database')
 const { parsearReporteChofer } = require('./ia.parser')
 const { normalizarTelefono, ultimosDigitosTelefono } = require('../../utils/normalizarTelefono')
 const { aplicarReporteChofer } = require('../reportes/aplicarReporte.service')
+const { esRetorno, destinoRetorno, terminaDescarga } = require('./vocabulario.operativo')
+const { retornoAbiertoWhere } = require('../../utils/retorno')
 
 const COMANDOS = {
   MENU: ['menu', 'ayuda', 'help', '0'],
@@ -144,7 +146,8 @@ const buscarChofer = async (identificadores = []) => {
 
 const includeChoferConViajes = () => ({
   viajes: {
-    where: { estadoLogistico: 'EN_CURSO' },
+    // Tambien un viaje ya liquidado mientras el chofer sigue retornando.
+    where: { OR: [{ estadoLogistico: 'EN_CURSO' }, { estadoLogistico: { not: 'CANCELADO' }, ...retornoAbiertoWhere }] },
     orderBy: { createdAt: 'asc' },
     include: {
       paradas: { orderBy: { orden: 'asc' } },
@@ -248,7 +251,17 @@ const procesarReporte = async ({
   viajeForzadoId = null,
 }) => {
   const resultado = await parsearReporteChofer(textoParaIa, chofer.viajes, chofer.ubicacionActual)
-  const reporteSede = esReporteSede(textoOriginal)
+  // "Vamos de regreso a TSR" es un retorno, no la llegada a la sede.
+  if (resultado.tipo === 'RETORNANDO' && terminaDescarga(textoOriginal)) resultado.tipo = 'DESCARGADO'
+  const retorno = esRetorno(textoOriginal) || resultado.tipo === 'RETORNANDO'
+  if (retorno) {
+    resultado.tipo = 'RETORNANDO'
+    resultado.ubicacion = destinoRetorno(textoOriginal)
+    resultado.paradaId = null
+    resultado.estadoParada = null
+    resultado.resumen = resultado.ubicacion ? `Retornando a ${resultado.ubicacion}` : 'Retornando a la base'
+  }
+  const reporteSede = !retorno && esReporteSede(textoOriginal)
   if (reporteSede) {
     resultado.tipo = 'LIBRE'
     resultado.ubicacion = 'Sede Barquisimeto'
@@ -274,7 +287,7 @@ const procesarReporte = async ({
     return
   }
 
-  const paradaInferida = inferirParadaOperativa(resultado, viaje, textoOriginal)
+  const paradaInferida = resultado.tipo === 'RETORNANDO' ? null : inferirParadaOperativa(resultado, viaje, textoOriginal)
   const paradaValida = viaje.paradas.find((p) => p.id === (resultado.paradaId || paradaInferida?.id))
   const paradaId = paradaValida ? paradaValida.id : null
   const estadoParada = paradaId ? (paradaInferida?.estadoParada || resultado.estadoParada) : null
@@ -283,7 +296,7 @@ const procesarReporte = async ({
     inferirUbicacionOperativa(resultado, viaje, paradaInferida, resultado.ubicacion)
   )
 
-  await aplicarReporteChofer({
+  const { retornoAbierto } = await aplicarReporteChofer({
     chofer,
     viaje,
     paradaId,
@@ -298,7 +311,10 @@ const procesarReporte = async ({
 
   reportesPendientes.delete(remoteJid)
 
-  await enviarMensaje(remoteJid, construirRespuestaReporte(resultado, viaje, ubicacion))
+  if (resultado.tipo === 'RETORNANDO' && !retornoAbierto) {
+    resultado.resumen = 'Mensaje recibido. El retorno se marca cuando termines todas las paradas del viaje.'
+  }
+  await enviarMensaje(remoteJid, construirRespuestaReporte(resultado, viaje, resultado.tipo === 'RETORNANDO' ? null : ubicacion))
 }
 
 const confirmarReportePendiente = async ({ remoteJid, opcion, chofer, socketIO, enviarMensaje }) => {

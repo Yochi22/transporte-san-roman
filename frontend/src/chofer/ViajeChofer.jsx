@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { AlertTriangle, Check, Lock, MessageSquare, Navigation } from 'lucide-react'
-import { formatDate, labelReporte } from '../lib/formato'
+import { AlertTriangle, Check, Lock, MessageSquare, Navigation, Undo2 } from 'lucide-react'
+import { UBICACIONES_DISPONIBLE, formatDate, labelReporte } from '../lib/formato'
 import { TEMA_ETAPA, etapasDelViaje } from './etapas'
 
 const hoyTexto = () => new Date().toDateString()
@@ -139,8 +139,16 @@ function EtapaPendiente({ etapa, numero }) {
 export default function ViajeChofer({ viaje, bloqueado, yaDisponible, onReporte, onDisponible, children }) {
   const [formulario, setFormulario] = useState(null)
   const [texto, setTexto] = useState('')
+  const [eligiendoRetorno, setEligiendoRetorno] = useState(false)
+  const [destinoRetorno, setDestinoRetorno] = useState(UBICACIONES_DISPONIBLE[0])
   const etapas = etapasDelViaje(viaje)
   const todasCompletas = etapas.length > 0 && etapas.every((etapa) => etapa.estado === 'hecha')
+  const retornando = Boolean(viaje.retornoInicioAt && !viaje.retornoFinAt)
+
+  const iniciarRetorno = async () => {
+    const enviado = await onReporte({ tipoReporte: 'RETORNANDO', ubicacion: destinoRetorno })
+    if (enviado) setEligiendoRetorno(false)
+  }
   const unidades = (viaje.unidades || []).map((unidad) => unidad.camion?.placa).filter(Boolean).join(' + ') || viaje.camion?.placa || 'Sin unidad'
 
   const enviarTexto = async () => {
@@ -174,15 +182,53 @@ export default function ViajeChofer({ viaje, bloqueado, yaDisponible, onReporte,
 
       {yaDisponible ? (
         <p className="mx-4 my-4 rounded-xl bg-tsr-navy-50 px-3.5 py-3 text-sm font-medium text-tsr-navy">Marcaste disponible para este viaje. Gracias.</p>
+      ) : retornando ? (
+        <div className="mx-4 my-4 flex flex-col gap-3 rounded-xl border border-tsr-sky-line bg-tsr-sky-50 p-4">
+          <div>
+            <p className="flex items-center gap-2 font-tsr text-base font-bold text-tsr-navy-dark">
+              <Undo2 size={18} aria-hidden="true" />
+              Retornando{viaje.retornoDestino ? ` a ${viaje.retornoDestino}` : ''}
+            </p>
+            <p className="text-[13px] text-tsr-navy">Desde las {horaCorta(viaje.retornoInicioAt)}</p>
+            <p className="text-[13px] text-tsr-navy">Puedes seguir reportando novedades en el camino. Al llegar, confírmalo aquí.</p>
+          </div>
+          <button type="button" disabled={bloqueado} onClick={onDisponible} className="h-14 rounded-xl bg-tsr-navy font-tsr text-lg font-bold text-white disabled:opacity-60">
+            Llegamos / Disponible
+          </button>
+        </div>
       ) : todasCompletas && (
         <div className="mx-4 my-4 flex flex-col gap-3 rounded-xl border border-tsr-navy-line bg-tsr-navy-50 p-4">
           <div>
             <p className="font-tsr text-base font-bold text-tsr-navy-dark">Carga y descarga completas</p>
-            <p className="text-[13px] text-tsr-navy">Cuando regreses o quedes libre, confírmalo aquí.</p>
+            <p className="text-[13px] text-tsr-navy">Cuando salgas de regreso a la base, márcalo aquí.</p>
           </div>
-          <button type="button" disabled={bloqueado} onClick={onDisponible} className="h-14 rounded-xl bg-tsr-navy font-tsr text-lg font-bold text-white disabled:opacity-60">
-            Regresamos / Disponible
-          </button>
+          {eligiendoRetorno ? (
+            <div className="flex flex-col gap-2">
+              <p className="text-sm font-semibold text-stone-800">¿A dónde retornas?</p>
+              <div className="flex flex-col gap-2" role="radiogroup">
+                {UBICACIONES_DISPONIBLE.map((opcion) => (
+                  <label key={opcion} className={`flex h-[52px] cursor-pointer items-center gap-3 rounded-xl bg-white px-3.5 ${destinoRetorno === opcion ? 'border-2 border-tsr-navy' : 'border border-stone-200'}`}>
+                    <input type="radio" name={`retorno-${viaje.id}`} checked={destinoRetorno === opcion} onChange={() => setDestinoRetorno(opcion)} className="h-5 w-5 accent-tsr-navy" />
+                    <span className={`text-[15px] ${destinoRetorno === opcion ? 'font-semibold' : 'font-medium'}`}>{opcion}</span>
+                  </label>
+                ))}
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button type="button" onClick={() => setEligiendoRetorno(false)} className="h-12 rounded-xl border border-stone-300 bg-white font-tsr text-[15px] font-semibold text-stone-700">Cancelar</button>
+                <button type="button" disabled={bloqueado} onClick={iniciarRetorno} className="h-12 rounded-xl bg-tsr-navy font-tsr text-[15px] font-bold text-white disabled:opacity-60">Confirmar</button>
+              </div>
+            </div>
+          ) : (
+            <button type="button" disabled={bloqueado} onClick={() => setEligiendoRetorno(true)} className="flex h-14 items-center justify-center gap-2 rounded-xl bg-tsr-navy font-tsr text-lg font-bold text-white disabled:opacity-60">
+              <Undo2 size={20} aria-hidden="true" />
+              Inicio el retorno
+            </button>
+          )}
+          {!eligiendoRetorno && (
+            <button type="button" disabled={bloqueado} onClick={onDisponible} className="h-10 text-[13px] font-semibold text-tsr-navy underline underline-offset-2 disabled:opacity-60">
+              Ya estoy en la sede / Disponible
+            </button>
+          )}
         </div>
       )}
 
