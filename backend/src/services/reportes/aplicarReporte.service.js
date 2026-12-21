@@ -93,7 +93,16 @@ const aplicarReporteChofer = async ({
       }
     }
 
+    // Unidades de los viajes que este reporte deja terminados. Un LIBRE cierra
+    // todos los viajes abiertos del chofer, no solo el de la tarjeta donde
+    // marco "Disponible": sus unidades tambien quedan en la ubicacion reportada.
+    let unidadesCerradasPorLibre = []
     if (tipoReporte === 'LIBRE') {
+      const abiertos = await tx.viaje.findMany({
+        where: { choferId: chofer.id, estadoLogistico: 'EN_CURSO', paradas: { some: { estado: { not: 'COMPLETADA' } } } },
+        select: { camionId: true, unidades: { select: { camionId: true } } },
+      })
+      unidadesCerradasPorLibre = abiertos.flatMap((v) => [v.camionId, ...v.unidades.map((u) => u.camionId)])
       const viajesChofer = await tx.viaje.findMany({
         where: { choferId: chofer.id, estadoLogistico: 'EN_CURSO' },
         select: { id: true },
@@ -151,7 +160,7 @@ const aplicarReporteChofer = async ({
       data: dataChofer,
     })
 
-    const unidadIds = [...new Set([(viaje.camionId), ...(viaje.unidades || []).map((unidad) => unidad.camionId)].filter(Boolean))]
+    const unidadIds = [...new Set([viaje.camionId, ...(viaje.unidades || []).map((unidad) => unidad.camionId), ...unidadesCerradasPorLibre].filter(Boolean))]
     await tx.camion.updateMany({
       where: { id: { in: unidadIds }, estado: { not: 'EN_TALLER' } },
       data: {
