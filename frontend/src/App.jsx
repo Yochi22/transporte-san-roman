@@ -2993,7 +2993,7 @@ function CombustibleView({ camiones, choferes, viajesActivos, controlesAbiertos,
       {subTab === 'activos' && <ControlesCombustibleActivos camiones={camiones} viajesActivos={viajesActivos} controlesAbiertos={controlesAbiertos} onDone={onDone} />}
       {subTab === 'nivel' && <NivelActualCombustibleView camiones={camiones} />}
       {subTab === 'configuracion' && <ConfiguracionCombustibleView camiones={camiones} isAdmin={isAdmin} />}
-      {subTab === 'historico' && <HistoricoCombustibleView camiones={camiones} choferes={choferes} />}
+      {subTab === 'historico' && <HistoricoCombustibleView camiones={camiones} choferes={choferes} puedeCorregir={isAdmin} />}
     </div>
   )
 }
@@ -3566,7 +3566,8 @@ function ConfiguracionCombustibleView({ camiones, isAdmin }) {
   )
 }
 
-function HistoricoCombustibleView({ camiones, choferes }) {
+function HistoricoCombustibleView({ camiones, choferes, puedeCorregir }) {
+  const [recarga, setRecarga] = useState(0)
   const [camionId, setCamionId] = useState('')
   const [choferId, setChoferId] = useState('')
   const [page, setPage] = useState(1)
@@ -3582,7 +3583,47 @@ function HistoricoCombustibleView({ camiones, choferes }) {
       .then(({ data: response }) => { if (active) setData(response?.data || { items: [], total: 0, pageSize: 20 }) })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [camionId, choferId, page, data.pageSize])
+  }, [camionId, choferId, page, data.pageSize, recarga])
+
+  // ADMIN y combustible/taller pueden corregir odometros de un control
+  // cerrado; el servidor recalcula km, consumo, rendimiento y clasificacion.
+  const corregirOdometros = async (control) => {
+    const result = await Swal.fire({
+      ...alertOptions,
+      title: `Corregir odometros - ${control.camion?.placa || ''}`,
+      html: `
+        <label class="sanroman-alert-label">Odometro inicial (km)</label>
+        <input id="co-inicial" class="swal2-input sanroman-alert-field" type="number" min="0" value="${Number(control.odometroInicial) || ''}">
+        <label class="sanroman-alert-label">Odometro final (km)</label>
+        <input id="co-final" class="swal2-input sanroman-alert-field" type="number" min="0" value="${Number(control.odometroFinal) || ''}">
+      `,
+      showCancelButton: true,
+      confirmButtonText: 'Guardar y recalcular',
+      cancelButtonText: 'Cancelar',
+      reverseButtons: true,
+      preConfirm: () => {
+        const inicial = Number(document.getElementById('co-inicial').value)
+        const final = Number(document.getElementById('co-final').value)
+        if (!Number.isFinite(inicial) || !Number.isFinite(final) || inicial < 0 || final <= inicial) {
+          Swal.showValidationMessage('El odometro final debe ser mayor que el inicial')
+          return false
+        }
+        return { odometroInicial: inicial, odometroFinal: final }
+      },
+    })
+    if (!result.isConfirmed) return
+    try {
+      const { data: response } = await api.patch(`/combustible/controles/${control.id}`, result.value)
+      const corregido = response?.data
+      await notifySuccess(
+        'Control recalculado',
+        `Km: ${corregido?.kmRecorridos?.toFixed(1) ?? '-'} | Rendimiento: ${corregido?.rendimientoKmLitro?.toFixed(2) ?? '-'} km/L (${formatStatus(corregido?.clasificacion || '')})`
+      )
+      setRecarga((valor) => valor + 1)
+    } catch (err) {
+      await notifyError(err.response?.data?.mensaje || 'No se pudo corregir el control.')
+    }
+  }
 
   const descargarReporte = async () => {
     const [{ jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')])
@@ -3685,6 +3726,9 @@ function HistoricoCombustibleView({ camiones, choferes }) {
                               <p><span className="text-neutral-400">Llego con:</span> {litrosFinales?.toFixed(1)} L</p>
                               {control.notaNivelApertura && (
                                 <p className="text-amber-700">{control.notaNivelApertura}</p>
+                              )}
+                              {puedeCorregir && (
+                                <button type="button" onClick={() => corregirOdometros(control)} className="btn-secondary mt-2">Corregir odometros</button>
                               )}
                             </div>
                             <div>

@@ -416,18 +416,18 @@ const recalcularCierre = async (controlId) => {
 }
 
 // Edicion/correccion administrativa de un control (odometro y/o lecturas, abierto o cerrado).
-// El chofer nunca corrige lecturas (no tiene esta ruta). Operaciones y
-// combustible/taller pueden corregir el odometro inicial mientras el control
-// siga abierto; ADMIN puede corregir todo, incluso despues del cierre.
-const editarControl = async (controlId, datos, { esAdmin = false } = {}) => {
+// El chofer nunca corrige lecturas (no tiene esta ruta). Operaciones puede
+// corregir el odometro inicial mientras el control siga abierto; ADMIN y
+// combustible/taller pueden corregir todo, incluso despues del cierre.
+const editarControl = async (controlId, datos, { correccionCompleta = false } = {}) => {
   const control = await prisma.controlCombustible.findUniqueOrThrow({ where: { id: controlId } })
-  if (!esAdmin) {
+  if (!correccionCompleta) {
     const campos = Object.keys(datos || {}).filter((campo) => datos[campo] !== undefined)
     if (campos.some((campo) => campo !== 'odometroInicial')) {
-      throw { status: 403, message: 'Solo un administrador puede corregir las lecturas de varilla o el cierre' }
+      throw { status: 403, message: 'Solo administracion o combustible y taller pueden corregir las lecturas de varilla o el cierre' }
     }
     if (control.estado !== 'ABIERTO') {
-      throw { status: 409, message: 'El control ya esta cerrado: solo un administrador puede corregirlo' }
+      throw { status: 409, message: 'El control ya esta cerrado: solo administracion o combustible y taller pueden corregirlo' }
     }
   }
   const configuracion = await requerirConfiguracionConTanques(control.camionId)
@@ -455,6 +455,11 @@ const editarControl = async (controlId, datos, { esAdmin = false } = {}) => {
   }
 
   if (Object.keys(data).length === 0) throw { status: 400, message: 'No hay cambios para guardar' }
+  const inicial = data.odometroInicial ?? control.odometroInicial
+  const final = data.odometroFinal ?? control.odometroFinal
+  if (final !== null && final !== undefined && final <= inicial) {
+    throw { status: 400, message: 'El odometro final debe ser mayor que el inicial' }
+  }
 
   await prisma.controlCombustible.update({ where: { id: controlId }, data })
   return recalcularCierre(controlId)
