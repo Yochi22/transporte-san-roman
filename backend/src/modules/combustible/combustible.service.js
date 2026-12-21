@@ -416,8 +416,20 @@ const recalcularCierre = async (controlId) => {
 }
 
 // Edicion/correccion administrativa de un control (odometro y/o lecturas, abierto o cerrado).
-const editarControl = async (controlId, datos) => {
+// El chofer nunca corrige lecturas (no tiene esta ruta). Operaciones y
+// combustible/taller pueden corregir el odometro inicial mientras el control
+// siga abierto; ADMIN puede corregir todo, incluso despues del cierre.
+const editarControl = async (controlId, datos, { esAdmin = false } = {}) => {
   const control = await prisma.controlCombustible.findUniqueOrThrow({ where: { id: controlId } })
+  if (!esAdmin) {
+    const campos = Object.keys(datos || {}).filter((campo) => datos[campo] !== undefined)
+    if (campos.some((campo) => campo !== 'odometroInicial')) {
+      throw { status: 403, message: 'Solo un administrador puede corregir las lecturas de varilla o el cierre' }
+    }
+    if (control.estado !== 'ABIERTO') {
+      throw { status: 409, message: 'El control ya esta cerrado: solo un administrador puede corregirlo' }
+    }
+  }
   const configuracion = await requerirConfiguracionConTanques(control.camionId)
 
   const data = {}

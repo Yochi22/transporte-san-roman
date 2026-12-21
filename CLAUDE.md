@@ -363,7 +363,7 @@ El rol `COMBUSTIBLE_TALLER` (middleware `rolesPermitidos`, `backend/src/middlewa
 | `GET /api/combustible/controles/resumen` | A/O | Promedios de rendimiento por camion y por chofer |
 | `GET /api/combustible/controles/:id` | A/O | Detalle de un control con sus eventos |
 | `POST /api/combustible/controles` | A/O | Abre un control (fallback manual; normalmente lo abre el chofer) |
-| `PATCH /api/combustible/controles/:id` | ADMIN | Corrige lecturas/odometro de un control, recalcula si ya esta cerrado |
+| `PATCH /api/combustible/controles/:id` | ADMIN; A/O y COMBUSTIBLE_TALLER limitado | ADMIN corrige lecturas/odometros (recalcula si ya esta cerrado); los demas solo el odometro inicial mientras el control este abierto. El chofer no corrige |
 | `POST /api/combustible/controles/:id/eventos` | A/O | Registra recarga/transferencia (fallback manual) |
 | `DELETE /api/combustible/controles/:id/eventos/:eventoId` | ADMIN | Elimina un evento erroneo, recalcula si el control ya esta cerrado |
 | `POST /api/combustible/controles/:id/cerrar` | A/O | Cierra con lectura final (fallback manual) |
@@ -383,7 +383,7 @@ El rol `COMBUSTIBLE_TALLER` (middleware `rolesPermitidos`, `backend/src/middlewa
 
 No existe endpoint independiente de reportes para ADMIN/OPERACIONES: se cargan dentro de viajes y se crean desde WhatsApp o desde la app del chofer. Los controladores de viaje filtran informacion financiera para `OPERACIONES`; conserva ese filtrado al agregar campos. `ReporteChofer.origen` distingue `WHATSAPP` de `APP`.
 
-El combustible sigue el mismo principio de doble canal: `backend/src/modules/combustible/combustible.service.js` es la unica fuente de verdad para abrir/registrar eventos/cerrar un control, y tanto `/api/combustible/*` (operador, con capacidad de correccion) como `/api/mi/combustible/*` (chofer, auto-servicio sobre su propio viaje/unidad) llaman a las mismas funciones. El chofer normalmente carga sus propias lecturas y eventos; operaciones/admin pueden ver, abrir/cerrar/registrar como respaldo manual, y solo `ADMIN` puede editar/corregir un control o borrar un evento.
+El combustible sigue el mismo principio de doble canal: `backend/src/modules/combustible/combustible.service.js` es la unica fuente de verdad para abrir/registrar eventos/cerrar un control, y tanto `/api/combustible/*` (operador, con capacidad de correccion) como `/api/mi/combustible/*` (chofer, auto-servicio sobre su propio viaje/unidad) llaman a las mismas funciones. El chofer normalmente carga sus propias lecturas y eventos; operaciones/admin pueden ver, abrir/cerrar/registrar como respaldo manual, `OPERACIONES` y `COMBUSTIBLE_TALLER` pueden corregir el odometro inicial mientras el control siga abierto (boton "Corregir odometro inicial"), y solo `ADMIN` puede corregir lecturas de varilla, un control cerrado o borrar un evento. El chofer nunca corrige lecturas.
 
 Autoservicio del chofer (`/api/mi`, rol `CHOFER`, requiere `autenticar` + `soloChofer`):
 

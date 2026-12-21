@@ -3303,6 +3303,29 @@ function ControlCombustibleRow({ control, expandido, onToggle, camiones, onDone 
     }
   }
 
+  const corregirOdometro = async () => {
+    const result = await Swal.fire({
+      ...alertOptions,
+      title: `Odometro inicial - ${control.camion?.placa || ''}`,
+      input: 'number',
+      inputValue: control.odometroInicial ?? '',
+      inputAttributes: { min: '0', step: '1' },
+      showCancelButton: true,
+      confirmButtonText: 'Guardar',
+      cancelButtonText: 'Cancelar',
+      reverseButtons: true,
+      inputValidator: (valor) => (valor === '' || Number(valor) < 0 ? 'Ingresa un odometro valido' : undefined),
+    })
+    if (!result.isConfirmed) return
+    try {
+      await api.patch(`/combustible/controles/${control.id}`, { odometroInicial: Number(result.value) })
+      await notifySuccess('Odometro inicial actualizado')
+      onDone()
+    } catch (err) {
+      await notifyError(err.response?.data?.mensaje || 'No se pudo corregir el odometro.')
+    }
+  }
+
   const otrasUnidades = camiones.filter((camion) => camion.id !== control.camionId)
 
   return (
@@ -3367,7 +3390,8 @@ function ControlCombustibleRow({ control, expandido, onToggle, camiones, onDone 
             </div>
           </form>
 
-          <div className="flex justify-end">
+          <div className="flex flex-wrap justify-end gap-2">
+            <button type="button" onClick={corregirOdometro} className="btn-secondary">Corregir odometro inicial</button>
             <button onClick={cerrar} className="btn-primary">Cerrar control</button>
           </div>
         </div>

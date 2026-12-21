@@ -52,7 +52,7 @@ const cerrarControl = async (req, res) => {
 }
 
 const editarControl = async (req, res) => {
-  const control = await service.editarControl(req.params.id, req.body)
+  const control = await service.editarControl(req.params.id, req.body, { esAdmin: req.usuario.rol === 'ADMIN' })
   return ok(res, control, 'Control de combustible actualizado')
 }
 

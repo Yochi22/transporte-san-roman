@@ -13,7 +13,9 @@ router.get('/controles/resumen', ctrl.obtenerResumen)
 router.get('/nivel/:camionId', ctrl.obtenerNivelActual)
 router.get('/controles/:id', ctrl.obtenerControl)
 router.post('/controles', ctrl.abrirControl)
-router.patch('/controles/:id', soloAdmin, ctrl.editarControl)
+// ADMIN corrige todo, tambien un control cerrado; operaciones y
+// combustible/taller solo el odometro inicial mientras siga abierto.
+router.patch('/controles/:id', ctrl.editarControl)
 router.post('/controles/:id/eventos', ctrl.registrarEvento)
 router.delete('/controles/:id/eventos/:eventoId', soloAdmin, ctrl.eliminarEvento)
 router.post('/controles/:id/cerrar', ctrl.cerrarControl)
