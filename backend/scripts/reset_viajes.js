@@ -11,12 +11,13 @@
 // Siempre borra: viajes, paradas, unidades por viaje, reportes y novedades
 // de choferes, gastos y fotos de relacion de gastos.
 // Siempre conserva: choferes, unidades, asignaciones chofer-unidad, usuarios,
-// empresas y sedes, retornables (pierden el vinculo al viaje), taller,
+// empresas y sedes, retornables (pierden el vinculo al viaje), taller (salvo --taller),
 // documentos de vencimiento, configuracion de tanques y ultima posicion GPS.
 //
 // Opciones:
 //   --ubicacion=TSR1          ubicacion en que quedan choferes y unidades (por defecto TSR1)
 //   --combustible             borra tambien los controles de combustible y sus eventos
+//   --taller                  borra tambien todos los ingresos a taller (abiertos y completados)
 //   --recursos-prueba         borra choferes con cedula o nombre "TEST-..." y unidades con placa "TEST..."
 //   --desvincular-unidades    borra tambien las asignaciones chofer-unidad
 require('dotenv').config()
@@ -33,10 +34,11 @@ const valor = (nombre, porDefecto) => {
 const aplicar = opcion('aplicar')
 const ubicacion = valor('ubicacion', 'TSR1')
 const conCombustible = opcion('combustible')
+const conTaller = opcion('taller')
 const conRecursosPrueba = opcion('recursos-prueba')
 const desvincularUnidades = opcion('desvincular-unidades')
 
-const OPCIONES_VALIDAS = new Set(['aplicar', 'combustible', 'recursos-prueba', 'desvincular-unidades'])
+const OPCIONES_VALIDAS = new Set(['aplicar', 'combustible', 'taller', 'recursos-prueba', 'desvincular-unidades'])
 
 const main = async () => {
   const desconocidas = args.filter((arg) => !arg.startsWith('--ubicacion=') && !OPCIONES_VALIDAS.has(arg.replace(/^--/, '')))
@@ -73,7 +75,8 @@ const main = async () => {
   const fotos = await prisma.viaje.findMany({ where: { relacionGastosArchivo: { not: null } }, select: { relacionGastosArchivo: true } })
   const choferes = await prisma.chofer.count({ where: { id: { notIn: choferPruebaIds } } })
   const camiones = await prisma.camion.count({ where: { id: { notIn: camionPruebaIds } } })
-  const enTaller = await prisma.mantenimientoVehiculo.findMany({ where: { estado: 'EN_PROCESO' }, select: { camionId: true }, distinct: ['camionId'] })
+  const ingresosTaller = conTaller ? await prisma.mantenimientoVehiculo.count() : 0
+  const enTaller = conTaller ? [] : await prisma.mantenimientoVehiculo.findMany({ where: { estado: 'EN_PROCESO' }, select: { camionId: true }, distinct: ['camionId'] })
   const camionesEnTaller = enTaller.map((item) => item.camionId).filter((id) => !camionPruebaIds.includes(id))
 
   console.log(aplicar ? 'APLICANDO limpieza:' : 'SIMULACION (no se borra nada):')
@@ -84,6 +87,7 @@ const main = async () => {
   console.log(`  Gastos: ${gastos}`)
   console.log(`  Fotos de relacion de gastos: ${fotos.length}`)
   console.log(`  Controles de combustible: ${conCombustible ? controles : `${controles} (solo los de recursos de prueba)`}`)
+  if (conTaller) console.log(`  Ingresos a taller: ${ingresosTaller}`)
   console.log(`  Asignaciones chofer-unidad: ${asignaciones}${desvincularUnidades ? '' : ' (solo las de recursos de prueba; las demas se conservan)'}`)
   if (conRecursosPrueba) {
     console.log(`  Choferes de prueba (${choferesPrueba.length}): ${choferesPrueba.map((chofer) => `${chofer.nombre} [${chofer.cedula}]`).join(', ') || 'ninguno'}`)
@@ -100,6 +104,8 @@ const main = async () => {
     const controlIds = (await tx.controlCombustible.findMany({ where: controlesWhere, select: { id: true } })).map((control) => control.id)
     await tx.eventoCombustible.deleteMany({ where: { controlCombustibleId: { in: controlIds } } })
     await tx.controlCombustible.deleteMany({ where: { id: { in: controlIds } } })
+
+    if (conTaller) await tx.mantenimientoVehiculo.deleteMany()
 
     await tx.gasto.deleteMany()
     await tx.reporteChofer.deleteMany()
