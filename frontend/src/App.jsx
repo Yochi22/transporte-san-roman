@@ -3013,7 +3013,8 @@ function CombustibleView({ camiones, choferes, viajesActivos, controlesAbiertos,
     <div className="space-y-5">
       <AlertasRendimientoCritico onSelect={() => setSubTab('historico')} />
 
-      <div className="flex gap-1 overflow-x-auto border-b border-neutral-200">
+      {/* En el celular las pestanas bajan de linea: deslizar de lado escondia "Historico". */}
+      <div className="flex flex-wrap gap-x-1 border-b border-neutral-200">
         {subTabs.map((tab) => (
           <button
             key={tab.id}
@@ -3685,6 +3686,50 @@ function HistoricoCombustibleView({ camiones, choferes, esAdmin }) {
     await notifySuccess('PDF generado')
   }
 
+
+  const detalleControl = (control) => {
+    const litrosIniciales = control.lecturasInicialesTanques?.reduce((total, lectura) => total + lectura.litros, 0) ?? control.litrosInicialesTotal
+    const litrosFinales = control.lecturasFinalesTanques?.reduce((total, lectura) => total + lectura.litros, 0) ?? control.litrosFinalesTotal
+    return (
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div className="space-y-1 text-xs text-neutral-600">
+          <p><span className="text-neutral-400">Odometro:</span> {control.odometroInicial} km &rarr; {control.odometroFinal} km</p>
+          <p><span className="text-neutral-400">Salio con:</span> {litrosIniciales?.toFixed(1)} L</p>
+          <p><span className="text-neutral-400">Llego con:</span> {litrosFinales?.toFixed(1)} L</p>
+          {control.notaNivelApertura && (
+            <p className="text-amber-700">{control.notaNivelApertura}</p>
+          )}
+          <div className="flex flex-wrap gap-2 pt-2">
+            {!control.revisadoAt && (
+              <>
+                <button type="button" onClick={() => ejecutar(corregirControlCombustible, control)} className="btn-secondary">Corregir cierre</button>
+                <button type="button" onClick={() => ejecutar(revisarControlCombustible, control)} className="btn-secondary">Marcar revisado</button>
+              </>
+            )}
+            {control.revisadoAt && esAdmin && (
+              <button type="button" onClick={() => ejecutar(quitarRevisionCombustible, control)} className="btn-secondary">Quitar revision</button>
+            )}
+          </div>
+          <p className="pt-3 text-xs font-medium text-neutral-500">Huella</p>
+          <HuellasControl control={control} />
+        </div>
+        <div>
+          <p className="mb-1 text-xs font-medium text-neutral-500">Eventos ({control.eventos?.length || 0})</p>
+          {control.eventos?.length === 0 && <p className="text-xs text-neutral-400">Sin recargas ni transferencias registradas.</p>}
+          {control.eventos?.length > 0 && (
+            <div className="divide-y divide-neutral-200">
+              {control.eventos.map((evento) => (
+                <div key={evento.id} className="flex items-center justify-between py-1.5 text-xs">
+                  <span>{formatStatus(evento.tipo)} - {evento.litros} L{evento.ubicacion ? ` - ${evento.ubicacion}` : ''}{evento.observacion ? ` (${evento.observacion})` : ''}</span>
+                  <span className="shrink-0 text-neutral-400">{formatDate(evento.createdAt)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    )
+  }
   return (
     <section className="space-y-3">
       <div className="grid gap-3 sm:grid-cols-2 sm:max-w-xl">
@@ -3704,7 +3749,37 @@ function HistoricoCombustibleView({ camiones, choferes, esAdmin }) {
             Exportar PDF
           </button>
         </div>
-        <div className="overflow-x-auto">
+        {/* Celular: tarjetas; el detalle se abre a lo ancho de la pantalla. */}
+        <div className="divide-y divide-neutral-100 sm:hidden">
+          {data.items.map((control) => {
+            const abierta = expandido === control.id
+            return (
+              <div key={control.id} className={abierta ? 'bg-neutral-50' : ''}>
+                <button type="button" onClick={() => setExpandido(abierta ? null : control.id)} className="flex w-full items-start gap-3 px-4 py-3 text-left">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="truncate text-sm font-semibold">{control.camion?.placa || '-'}</p>
+                      {control.clasificacion && (
+                        <span className={`shrink-0 rounded-md px-2 py-0.5 text-xs font-medium ${CLASIFICACION_STYLES[control.clasificacion] || ''}`}>{formatStatus(control.clasificacion)}</span>
+                      )}
+                    </div>
+                    <p className="truncate text-xs text-neutral-500">{control.chofer?.nombre || '-'} · Cierre {formatDate(control.cerradoAt)}</p>
+                    <p className="text-xs text-neutral-700">
+                      <span className="font-medium">{control.rendimientoKmLitro?.toFixed(2) ?? '-'} km/L</span>
+                      {' · '}{control.kmRecorridos?.toFixed(1) ?? '-'} km · {control.consumoNetoLitros?.toFixed(1) ?? '-'} L
+                    </p>
+                    <div className="text-xs"><MarcaRevision control={control} /></div>
+                  </div>
+                  <ChevronRight className={`mt-0.5 shrink-0 text-neutral-400 transition-transform ${abierta ? 'rotate-90' : ''}`} size={18} />
+                </button>
+                {abierta && <div className="border-t border-neutral-100 px-4 py-4">{detalleControl(control)}</div>}
+              </div>
+            )
+          })}
+          {!loading && data.items.length === 0 && <Empty text="Sin controles cerrados en este filtro." />}
+          {loading && <Empty text="Cargando historico..." />}
+        </div>
+        <div className="hidden overflow-x-auto sm:block">
           <table className="w-full min-w-[800px] text-left text-sm">
             <thead className="bg-neutral-50 text-xs text-neutral-500">
               <tr>
@@ -3722,8 +3797,6 @@ function HistoricoCombustibleView({ camiones, choferes, esAdmin }) {
             <tbody>
               {data.items.map((control) => {
                 const abierta = expandido === control.id
-                const litrosIniciales = control.lecturasInicialesTanques?.reduce((total, lectura) => total + lectura.litros, 0) ?? control.litrosInicialesTotal
-                const litrosFinales = control.lecturasFinalesTanques?.reduce((total, lectura) => total + lectura.litros, 0) ?? control.litrosFinalesTotal
                 return (
                   <Fragment key={control.id}>
                     <tr className="cursor-pointer border-t border-neutral-100 hover:bg-neutral-50" onClick={() => setExpandido(abierta ? null : control.id)}>
@@ -3746,43 +3819,7 @@ function HistoricoCombustibleView({ camiones, choferes, esAdmin }) {
                     {abierta && (
                       <tr className="border-t border-neutral-100 bg-neutral-50">
                         <td colSpan={9} className="px-4 py-4">
-                          <div className="grid gap-4 sm:grid-cols-2">
-                            <div className="space-y-1 text-xs text-neutral-600">
-                              <p><span className="text-neutral-400">Odometro:</span> {control.odometroInicial} km &rarr; {control.odometroFinal} km</p>
-                              <p><span className="text-neutral-400">Salio con:</span> {litrosIniciales?.toFixed(1)} L</p>
-                              <p><span className="text-neutral-400">Llego con:</span> {litrosFinales?.toFixed(1)} L</p>
-                              {control.notaNivelApertura && (
-                                <p className="text-amber-700">{control.notaNivelApertura}</p>
-                              )}
-                              <div className="flex flex-wrap gap-2 pt-2">
-                                {!control.revisadoAt && (
-                                  <>
-                                    <button type="button" onClick={() => ejecutar(corregirControlCombustible, control)} className="btn-secondary">Corregir cierre</button>
-                                    <button type="button" onClick={() => ejecutar(revisarControlCombustible, control)} className="btn-secondary">Marcar revisado</button>
-                                  </>
-                                )}
-                                {control.revisadoAt && esAdmin && (
-                                  <button type="button" onClick={() => ejecutar(quitarRevisionCombustible, control)} className="btn-secondary">Quitar revision</button>
-                                )}
-                              </div>
-                              <p className="pt-3 text-xs font-medium text-neutral-500">Huella</p>
-                              <HuellasControl control={control} />
-                            </div>
-                            <div>
-                              <p className="mb-1 text-xs font-medium text-neutral-500">Eventos ({control.eventos?.length || 0})</p>
-                              {control.eventos?.length === 0 && <p className="text-xs text-neutral-400">Sin recargas ni transferencias registradas.</p>}
-                              {control.eventos?.length > 0 && (
-                                <div className="divide-y divide-neutral-200">
-                                  {control.eventos.map((evento) => (
-                                    <div key={evento.id} className="flex items-center justify-between py-1.5 text-xs">
-                                      <span>{formatStatus(evento.tipo)} - {evento.litros} L{evento.ubicacion ? ` - ${evento.ubicacion}` : ''}{evento.observacion ? ` (${evento.observacion})` : ''}</span>
-                                      <span className="shrink-0 text-neutral-400">{formatDate(evento.createdAt)}</span>
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-                          </div>
+                          {detalleControl(control)}
                         </td>
                       </tr>
                     )}
@@ -3794,7 +3831,9 @@ function HistoricoCombustibleView({ camiones, choferes, esAdmin }) {
           {!loading && data.items.length === 0 && <Empty text="Sin controles cerrados en este filtro." />}
           {loading && <Empty text="Cargando historico..." />}
         </div>
-        <Pagination page={page} total={data.total} pageSize={data.pageSize} onChange={setPage} />
+        <div className="px-4 py-3">
+          <Pagination page={page} total={data.total} pageSize={data.pageSize} onChange={setPage} />
+        </div>
       </div>
     </section>
   )
