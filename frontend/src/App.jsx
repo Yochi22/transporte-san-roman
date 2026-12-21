@@ -6,6 +6,7 @@ import GpsMap from './components/GpsMap.jsx'
 import VencimientosView from './components/VencimientosView.jsx'
 import DocumentosModal from './components/DocumentosModal.jsx'
 import ExportarExcel from './components/ExportarExcel.jsx'
+import MapaFlota from './components/MapaFlota.jsx'
 import { MarcaVencimiento } from './components/DocumentoEstado.jsx'
 import { totalUrgentes } from './lib/documentos'
 import { api, SOCKET_URL } from './lib/api'
@@ -49,6 +50,7 @@ import {
   Wallet,
   Wrench,
   X,
+  Map as MapIcon,
 } from 'lucide-react'
 
 // Solo long-polling: algunas redes corporativas (inspeccion SSL profunda) rompen
@@ -64,6 +66,7 @@ const createClientId = () => {
 
 const tabs = [
   { id: 'monitor', label: 'Resumen', icon: LayoutDashboard },
+  { id: 'mapa', label: 'Mapa', icon: MapIcon },
   { id: 'viajes', label: 'Viajes', icon: Route },
   { id: 'archivo', label: 'Archivo', icon: Archive },
   { id: 'reportes', label: 'Reportes', icon: ClipboardList },
@@ -419,6 +422,9 @@ export default function App({ usuario, onSesionCerrada }) {
                 docResumen={docResumen}
                 onVerVencimientos={() => { setRecursosSeccion('vencimientos'); setActiveTab('recursos') }}
               />
+            )}
+            {effectiveTab === 'mapa' && (
+              <MapaFlota unidades={unidadesParaMapa(data)} />
             )}
             {effectiveTab === 'viajes' && (
               <ViajesView data={data} empresas={empresas} camiones={data.camionesActivosTodos} onSelect={setSelectedViaje} />
@@ -5309,6 +5315,24 @@ function formatRoute(viaje) {
   const first = paradas[0]?.ciudad || paradas[0]?.lugar
   const last = paradas[paradas.length - 1]?.ciudad || paradas[paradas.length - 1]?.lugar
   return `${first} -> ${last}`
+}
+
+// Datos de cada unidad activa para el apartado Mapa: con GPS va al mapa;
+// sin GPS se lista con su ultima ubicacion reportada (la del chofer si esta
+// en viaje, porque es la que se actualiza con cada reporte).
+function unidadesParaMapa(data) {
+  return (data.camionesActivosTodos || []).map((camion) => {
+    const viaje = data.activos.find((item) => tripUnitIds(item).includes(camion.id))
+    const placas = [camion.placaChuto && `Chuto ${camion.placaChuto}`, camion.placaFurgon && `Furgon ${camion.placaFurgon}`].filter(Boolean).join(' · ')
+    return {
+      id: camion.id,
+      etiqueta: placas ? `${vehicleLabel(camion)} (${placas})` : vehicleLabel(camion),
+      chofer: viaje?.chofer?.nombre || formatUnitDrivers(camion),
+      estado: camion.estado === 'EN_TALLER' ? 'En taller' : viaje ? `En viaje ${viaje.codigo}` : 'Disponible',
+      gps: camion.posicionGps || null,
+      ubicacion: (viaje ? viaje.chofer?.ubicacionActual : null) || camion.ubicacionReportada || '',
+    }
+  })
 }
 
 function vehicleLabel(camion) {

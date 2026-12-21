@@ -199,6 +199,79 @@ select {
   font: inherit;
 }
 
+.mapa-pin {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border-radius: 999px;
+  background: rgb(40 63 115 / 22%);
+}
+
+.mapa-pin > i,
+.mapa-pin > span {
+  display: grid;
+  min-width: 16px;
+  height: 16px;
+  place-items: center;
+  border: 3px solid white;
+  border-radius: 999px;
+  background: #283f73;
+  box-shadow: 0 6px 16px rgb(0 0 0 / 28%);
+}
+
+.mapa-pin > span {
+  min-width: 24px;
+  height: 24px;
+  padding: 0 4px;
+  color: white;
+  font-size: 11px;
+  font-weight: 700;
+  font-style: normal;
+}
+
+.mapa-pin-viejo {
+  background: rgb(120 113 108 / 22%);
+}
+
+.mapa-pin-viejo > i,
+.mapa-pin-viejo > span {
+  background: #a8a29e;
+}
+
+.mapa-leyenda-punto {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: #283f73;
+}
+
+.mapa-leyenda-viejo {
+  background: #a8a29e;
+}
+
+.mapa-tooltip {
+  max-height: 260px;
+  overflow-y: auto;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.mapa-tooltip-item + .mapa-tooltip-item {
+  margin-top: 6px;
+  border-top: 1px solid #e7e5e4;
+  padding-top: 6px;
+}
+
+.mapa-tooltip-gps {
+  color: #0b7bb4;
+}
+
+.mapa-tooltip-viejo {
+  color: #78716c;
+}
+
 .gps-marker {
   display: grid;
   width: 28px;

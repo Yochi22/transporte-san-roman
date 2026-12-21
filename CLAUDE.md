@@ -51,6 +51,7 @@ Transporte San Roman centraliza:
 - Taller e historial de mantenimiento.
 - Control de combustible por unidad: configuracion de tanques (tabla de calibracion cm->litros) y umbrales de rendimiento, controles abiertos/cerrados con lecturas de odometro y varilla, eventos de recarga/transferencia, e historico de rendimiento. Independiente del cierre/liquidacion del viaje.
 - Ultima posicion GPS por unidad mediante Traccar.
+- Apartado Mapa (menu lateral, ADMIN y OPERACIONES): mapa de Venezuela con un pin por unidad con GPS (`frontend/src/components/MapaFlota.jsx` y `MapaFlotaLeaflet.jsx`, que se descarga aparte). Las unidades a menos de ~100 m comparten pin con su numero; el tooltip muestra unidad, chofer, estado y antiguedad del GPS (gris si pasan 6 h sin datos). Las unidades sin GPS no van al mapa: se listan abajo por sede (TSR1, TSR2, Estacionamiento Cagua) o en "Unidades sin GPS" con su ultima ubicacion en texto. Usa los datos del refresco general; no llama endpoints nuevos.
 - Vencimientos de documentos de choferes (cedula, licencia, certificados, RIF) y de unidades (RCV, trimestre, permiso sanitario, ROTC, fumigacion, CGT, IAC, publicidad), con alertas en el panel.
 - Exportacion a Excel por rango de fechas de viajes, liquidaciones, gastos, combustible, taller y vencimientos.
 - Usuarios `ADMIN`, `OPERACIONES`, `CHOFER` y `COMBUSTIBLE_TALLER` (acceso reducido a Combustible, Taller y consulta de unidades/choferes).
