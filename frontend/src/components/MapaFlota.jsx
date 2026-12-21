@@ -12,6 +12,12 @@ const HORAS_GPS_VIGENTE = 6
 // sede propia se agrupan por sede; el resto, con su ultima ubicacion en texto.
 const SEDES_LEYENDA = ['TSR1', 'TSR2', 'Estacionamiento Cagua']
 
+// Sedes que ademas se marcan en el mapa como referencia, con la lista de sus
+// unidades sin GPS en el tooltip. Coordenadas [latitud, longitud]; mientras
+// una sede valga null, no se dibuja y sus unidades quedan solo en la leyenda.
+// TSR1: Barrio Bolivar, calle 16 entre veredas 2 y 3, Barquisimeto.
+const SEDES_EN_MAPA = { TSR1: [10.020636, -69.463222] }
+
 class ErrorDeMapa extends Component {
   constructor(props) {
     super(props)
@@ -48,7 +54,7 @@ export default function MapaFlota({ unidades }) {
     return () => clearInterval(reloj)
   }, [])
 
-  const { grupos, conGps, porSede, sinGps } = useMemo(() => {
+  const { grupos, conGps, porSede, sinGps, sedes } = useMemo(() => {
     const conPosicion = []
     const enSede = new Map(SEDES_LEYENDA.map((sede) => [sede, []]))
     const resto = []
@@ -86,6 +92,9 @@ export default function MapaFlota({ unidades }) {
       grupos: [...porPunto.values()],
       conGps: conPosicion.length,
       porSede: [...enSede.entries()].map(([sede, lista]) => [sede, lista.sort(porEtiqueta)]),
+      sedes: Object.entries(SEDES_EN_MAPA)
+        .filter(([, coordenadas]) => Array.isArray(coordenadas))
+        .map(([nombre, [latitude, longitude]]) => ({ nombre, latitude, longitude, unidades: (enSede.get(nombre) || []).sort(porEtiqueta) })),
       sinGps: resto.sort(porEtiqueta),
     }
   }, [unidades, ahora])
@@ -103,7 +112,7 @@ export default function MapaFlota({ unidades }) {
         <div className="h-[62vh] min-h-[360px]">
           <ErrorDeMapa>
             <Suspense fallback={<p className="p-4 text-sm text-neutral-500">Cargando mapa...</p>}>
-              <MapaFlotaLeaflet grupos={grupos} />
+              <MapaFlotaLeaflet grupos={grupos} sedes={sedes} />
             </Suspense>
           </ErrorDeMapa>
         </div>

@@ -13,6 +13,15 @@ const icono = (cantidad, desactualizado) => L.divIcon({
   iconAnchor: [15, 15],
 })
 
+const iconoSede = (nombre) => L.divIcon({
+  className: '',
+  html: `<div class="mapa-sede">${nombre}</div>`,
+  iconSize: [44, 26],
+  // La etiqueta queda encima del punto para no taparse con los camiones
+  // estacionados en la sede.
+  iconAnchor: [22, 40],
+})
+
 // Encuadra el mapa en las unidades solo la primera vez: el refresco del panel
 // cada 30 s no debe mover el mapa mientras el operador lo esta mirando.
 function EncuadreInicial({ grupos }) {
@@ -44,7 +53,7 @@ function AjustarTamano() {
   return null
 }
 
-export default function MapaFlotaLeaflet({ grupos }) {
+export default function MapaFlotaLeaflet({ grupos, sedes = [] }) {
   return (
     <MapContainer center={CENTRO_VENEZUELA} zoom={6} scrollWheelZoom className="h-full w-full">
       <AjustarTamano />
@@ -53,6 +62,22 @@ export default function MapaFlotaLeaflet({ grupos }) {
         attribution='Tiles &copy; Esri &mdash; Esri, HERE, Garmin, FAO, NOAA, USGS, &copy; OpenStreetMap contributors'
         url="/tiles/{z}/{y}/{x}"
       />
+      {sedes.map((sede) => (
+        <Marker key={sede.nombre} position={[sede.latitude, sede.longitude]} icon={iconoSede(sede.nombre)} zIndexOffset={-100}>
+          <Tooltip direction="top" offset={[0, -38]}>
+            <div className="mapa-tooltip">
+              <strong>Sede {sede.nombre}</strong>
+              <div>{sede.unidades.length === 0 ? 'Sin unidades sin GPS aqui.' : `Unidades sin GPS: ${sede.unidades.length}`}</div>
+              {sede.unidades.map((u) => (
+                <div key={u.id} className="mapa-tooltip-item">
+                  <strong>{u.etiqueta}</strong>
+                  <div>{u.chofer}</div>
+                </div>
+              ))}
+            </div>
+          </Tooltip>
+        </Marker>
+      ))}
       {grupos.map((grupo) => (
         <Marker key={grupo.clave} position={[grupo.latitude, grupo.longitude]} icon={icono(grupo.unidades.length, grupo.unidades.every((u) => u.desactualizado))}>
           <Tooltip direction="top" offset={[0, -14]}>

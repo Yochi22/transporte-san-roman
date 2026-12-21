@@ -239,6 +239,19 @@ select {
   background: #a8a29e;
 }
 
+.mapa-sede {
+  display: grid;
+  height: 26px;
+  place-items: center;
+  border: 2px solid white;
+  border-radius: 6px;
+  background: #e4303c;
+  color: white;
+  font-size: 11px;
+  font-weight: 800;
+  box-shadow: 0 6px 16px rgb(0 0 0 / 28%);
+}
+
 .mapa-leyenda-punto {
   display: inline-block;
   width: 10px;
