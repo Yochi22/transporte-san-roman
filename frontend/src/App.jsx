@@ -7,6 +7,8 @@ import VencimientosView from './components/VencimientosView.jsx'
 import DocumentosModal from './components/DocumentosModal.jsx'
 import ExportarExcel from './components/ExportarExcel.jsx'
 import MapaFlota from './components/MapaFlota.jsx'
+import { HuellasControl, MarcaRevision } from './components/CorreccionCombustible.jsx'
+import { corregirControlCombustible, quitarRevisionCombustible, revisarControlCombustible } from './lib/correccionCombustible'
 import { MarcaVencimiento } from './components/DocumentoEstado.jsx'
 import { totalUrgentes } from './lib/documentos'
 import { api, SOCKET_URL } from './lib/api'
@@ -454,7 +456,7 @@ export default function App({ usuario, onSesionCerrada }) {
               <TallerView camiones={data.camionesActivosTodos} onDone={() => fetchData()} />
             )}
             {effectiveTab === 'combustible' && (
-              <CombustibleView camiones={data.camionesActivosTodos} choferes={data.choferesOperativos} viajesActivos={data.activos} controlesAbiertos={controlesCombustible} isAdmin={isAdmin || isCombustibleTaller} onDone={() => fetchData()} />
+              <CombustibleView camiones={data.camionesActivosTodos} choferes={data.choferesOperativos} viajesActivos={data.activos} controlesAbiertos={controlesCombustible} isAdmin={isAdmin || isCombustibleTaller} esAdmin={isAdmin} onDone={() => fetchData()} />
             )}
             {isAdmin && effectiveTab === 'liquidaciones' && (
               <LiquidacionesView viajes={data.liquidados} choferes={choferes} empresas={empresas} camiones={data.camionesActivosTodos} onDone={() => fetchData()} />
@@ -2972,7 +2974,7 @@ function TallerView({ camiones, onDone }) {
   )
 }
 
-function CombustibleView({ camiones, choferes, viajesActivos, controlesAbiertos, isAdmin, onDone }) {
+function CombustibleView({ camiones, choferes, viajesActivos, controlesAbiertos, isAdmin, esAdmin, onDone }) {
   const [subTab, setSubTab] = useState('activos')
   const subTabs = [
     { id: 'activos', label: 'Controles activos' },
@@ -2997,9 +2999,9 @@ function CombustibleView({ camiones, choferes, viajesActivos, controlesAbiertos,
         ))}
       </div>
       {subTab === 'activos' && <ControlesCombustibleActivos camiones={camiones} viajesActivos={viajesActivos} controlesAbiertos={controlesAbiertos} onDone={onDone} />}
-      {subTab === 'nivel' && <NivelActualCombustibleView camiones={camiones} />}
+      {subTab === 'nivel' && <NivelActualCombustibleView camiones={camiones} esAdmin={esAdmin} />}
       {subTab === 'configuracion' && <ConfiguracionCombustibleView camiones={camiones} isAdmin={isAdmin} />}
-      {subTab === 'historico' && <HistoricoCombustibleView camiones={camiones} choferes={choferes} puedeCorregir={isAdmin} />}
+      {subTab === 'historico' && <HistoricoCombustibleView camiones={camiones} choferes={choferes} esAdmin={esAdmin} />}
     </div>
   )
 }
@@ -3014,10 +3016,11 @@ const FUENTE_NIVEL_LABEL = {
 // necesidad de medir con varilla: si tiene un control abierto, parte de la
 // lectura inicial mas los eventos registrados; si no, usa lo que marco el
 // ultimo cierre. Es una consulta directa, no agrega ningun dato nuevo.
-function NivelActualCombustibleView({ camiones }) {
+function NivelActualCombustibleView({ camiones, esAdmin }) {
   const [camionId, setCamionId] = useState('')
   const [nivel, setNivel] = useState(null)
   const [loading, setLoading] = useState(false)
+  const [recarga, setRecarga] = useState(0)
 
   useEffect(() => {
     if (!camionId) { setNivel(null); return }
@@ -3027,7 +3030,17 @@ function NivelActualCombustibleView({ camiones }) {
       .then(({ data }) => { if (active) setNivel(data?.data || null) })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [camionId])
+  }, [camionId, recarga])
+
+  // El nivel de un ultimo cierre se corrige o revisa sobre ese control.
+  const accionSobreCierre = async (accion) => {
+    try {
+      const { data: response } = await api.get(`/combustible/controles/${nivel.controlId}`)
+      if (await accion(response?.data)) setRecarga((valor) => valor + 1)
+    } catch (err) {
+      await notifyError(err.response?.data?.mensaje || 'No se pudo cargar el control.')
+    }
+  }
 
   const porcentaje = nivel?.nivelEstimado != null && nivel.capacidadTotal > 0
     ? Math.min(100, Math.round((nivel.nivelEstimado / nivel.capacidadTotal) * 100))
@@ -3056,6 +3069,20 @@ function NivelActualCombustibleView({ camiones }) {
                 {nivel.capacidadTotal > 0 && <span className="text-sm font-normal text-neutral-500"> / {nivel.capacidadTotal} L ({porcentaje}%)</span>}
               </p>
               <p className="mt-1 text-xs text-neutral-500">{FUENTE_NIVEL_LABEL[nivel.fuente]} - {formatDate(nivel.actualizadoAt)}</p>
+              {nivel.fuente === 'ULTIMO_CIERRE' && (
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <MarcaRevision control={nivel} />
+                  {!nivel.revisadoAt && (
+                    <>
+                      <button type="button" onClick={() => accionSobreCierre(corregirControlCombustible)} className="btn-secondary">Corregir cierre</button>
+                      <button type="button" onClick={() => accionSobreCierre(revisarControlCombustible)} className="btn-secondary">Marcar revisado</button>
+                    </>
+                  )}
+                  {nivel.revisadoAt && esAdmin && (
+                    <button type="button" onClick={() => accionSobreCierre(quitarRevisionCombustible)} className="btn-secondary">Quitar revision</button>
+                  )}
+                </div>
+              )}
             </>
           )}
         </div>
@@ -3572,7 +3599,7 @@ function ConfiguracionCombustibleView({ camiones, isAdmin }) {
   )
 }
 
-function HistoricoCombustibleView({ camiones, choferes, puedeCorregir }) {
+function HistoricoCombustibleView({ camiones, choferes, esAdmin }) {
   const [recarga, setRecarga] = useState(0)
   const [camionId, setCamionId] = useState('')
   const [choferId, setChoferId] = useState('')
@@ -3591,44 +3618,10 @@ function HistoricoCombustibleView({ camiones, choferes, puedeCorregir }) {
     return () => { active = false }
   }, [camionId, choferId, page, data.pageSize, recarga])
 
-  // ADMIN y combustible/taller pueden corregir odometros de un control
-  // cerrado; el servidor recalcula km, consumo, rendimiento y clasificacion.
-  const corregirOdometros = async (control) => {
-    const result = await Swal.fire({
-      ...alertOptions,
-      title: `Corregir odometros - ${control.camion?.placa || ''}`,
-      html: `
-        <label class="sanroman-alert-label">Odometro inicial (km)</label>
-        <input id="co-inicial" class="swal2-input sanroman-alert-field" type="number" min="0" value="${Number(control.odometroInicial) || ''}">
-        <label class="sanroman-alert-label">Odometro final (km)</label>
-        <input id="co-final" class="swal2-input sanroman-alert-field" type="number" min="0" value="${Number(control.odometroFinal) || ''}">
-      `,
-      showCancelButton: true,
-      confirmButtonText: 'Guardar y recalcular',
-      cancelButtonText: 'Cancelar',
-      reverseButtons: true,
-      preConfirm: () => {
-        const inicial = Number(document.getElementById('co-inicial').value)
-        const final = Number(document.getElementById('co-final').value)
-        if (!Number.isFinite(inicial) || !Number.isFinite(final) || inicial < 0 || final <= inicial) {
-          Swal.showValidationMessage('El odometro final debe ser mayor que el inicial')
-          return false
-        }
-        return { odometroInicial: inicial, odometroFinal: final }
-      },
-    })
-    if (!result.isConfirmed) return
-    try {
-      const { data: response } = await api.patch(`/combustible/controles/${control.id}`, result.value)
-      const corregido = response?.data
-      await notifySuccess(
-        'Control recalculado',
-        `Km: ${corregido?.kmRecorridos?.toFixed(1) ?? '-'} | Rendimiento: ${corregido?.rendimientoKmLitro?.toFixed(2) ?? '-'} km/L (${formatStatus(corregido?.clasificacion || '')})`
-      )
-      setRecarga((valor) => valor + 1)
-    } catch (err) {
-      await notifyError(err.response?.data?.mensaje || 'No se pudo corregir el control.')
-    }
+  // Admin, operaciones y combustible/taller corrigen el cierre (odometros,
+  // litros o cm de varilla) y marcan el check; solo admin quita el check.
+  const ejecutar = async (accion, control) => {
+    if (await accion(control)) setRecarga((valor) => valor + 1)
   }
 
   const descargarReporte = async () => {
@@ -3697,6 +3690,7 @@ function HistoricoCombustibleView({ camiones, choferes, puedeCorregir }) {
                 <th className="px-4 py-3">Rendimiento</th>
                 <th className="px-4 py-3">Clasificacion</th>
                 <th className="px-4 py-3">Cierre</th>
+                <th className="px-4 py-3">Revision</th>
               </tr>
             </thead>
             <tbody>
@@ -3721,10 +3715,11 @@ function HistoricoCombustibleView({ camiones, choferes, puedeCorregir }) {
                         )}
                       </td>
                       <td className="px-4 py-3 text-neutral-500">{formatDate(control.cerradoAt)}</td>
+                      <td className="px-4 py-3"><MarcaRevision control={control} /></td>
                     </tr>
                     {abierta && (
                       <tr className="border-t border-neutral-100 bg-neutral-50">
-                        <td colSpan={8} className="px-4 py-4">
+                        <td colSpan={9} className="px-4 py-4">
                           <div className="grid gap-4 sm:grid-cols-2">
                             <div className="space-y-1 text-xs text-neutral-600">
                               <p><span className="text-neutral-400">Odometro:</span> {control.odometroInicial} km &rarr; {control.odometroFinal} km</p>
@@ -3733,9 +3728,19 @@ function HistoricoCombustibleView({ camiones, choferes, puedeCorregir }) {
                               {control.notaNivelApertura && (
                                 <p className="text-amber-700">{control.notaNivelApertura}</p>
                               )}
-                              {puedeCorregir && (
-                                <button type="button" onClick={() => corregirOdometros(control)} className="btn-secondary mt-2">Corregir odometros</button>
-                              )}
+                              <div className="flex flex-wrap gap-2 pt-2">
+                                {!control.revisadoAt && (
+                                  <>
+                                    <button type="button" onClick={() => ejecutar(corregirControlCombustible, control)} className="btn-secondary">Corregir cierre</button>
+                                    <button type="button" onClick={() => ejecutar(revisarControlCombustible, control)} className="btn-secondary">Marcar revisado</button>
+                                  </>
+                                )}
+                                {control.revisadoAt && esAdmin && (
+                                  <button type="button" onClick={() => ejecutar(quitarRevisionCombustible, control)} className="btn-secondary">Quitar revision</button>
+                                )}
+                              </div>
+                              <p className="pt-3 text-xs font-medium text-neutral-500">Huella</p>
+                              <HuellasControl control={control} />
                             </div>
                             <div>
                               <p className="mb-1 text-xs font-medium text-neutral-500">Eventos ({control.eventos?.length || 0})</p>

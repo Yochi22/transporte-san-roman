@@ -201,6 +201,7 @@ const hojasCombustible = async (rango) => {
         chofer: { select: { nombre: true } },
         viaje: { select: { codigo: true } },
         eventos: { select: { tipo: true, litros: true } },
+        _count: { select: { huellas: { where: { accion: 'CORRECCION' } } } },
       },
       orderBy: { cerradoAt: 'asc' },
       take: MAX_FILAS,
@@ -239,6 +240,9 @@ const hojasCombustible = async (rango) => {
         col('consumo', 'Consumo neto (L)', 'monto', 16),
         col('rendimiento', 'Rendimiento (km/L)', 'monto', 18),
         col('clasificacion', 'Clasificacion', 'texto', 14),
+        col('correcciones', 'Correcciones', 'numero', 13),
+        col('revisadoPor', 'Revisado por', 'texto', 24),
+        col('revisadoAt', 'Revisado', 'fechaHora'),
       ],
       filas: controles.map((control) => ({
         cierre: control.cerradoAt,
@@ -257,6 +261,9 @@ const hojasCombustible = async (rango) => {
         consumo: control.consumoNetoLitros,
         rendimiento: control.rendimientoKmLitro,
         clasificacion: control.clasificacion,
+        correcciones: control._count?.huellas || 0,
+        revisadoPor: control.revisadoPorNombre || '',
+        revisadoAt: control.revisadoAt,
       })),
     },
     {

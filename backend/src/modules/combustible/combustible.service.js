@@ -329,6 +329,8 @@ const registrarEvento = async (controlId, datos, registradoPorId = null) => {
 const eliminarEvento = async (controlId, eventoId) => {
   const evento = await prisma.eventoCombustible.findUniqueOrThrow({ where: { id: eventoId } })
   if (evento.controlCombustibleId !== controlId) throw { status: 404, message: 'El evento no pertenece a este control' }
+  const controlActual = await prisma.controlCombustible.findUniqueOrThrow({ where: { id: controlId } })
+  if (controlActual.revisadoAt) throw errorRevisado(controlActual)
 
   await prisma.$transaction(async (tx) => {
     if (evento.eventoVinculadoId) await tx.eventoCombustible.delete({ where: { id: evento.eventoVinculadoId } }).catch(() => {})
@@ -415,59 +417,185 @@ const recalcularCierre = async (controlId) => {
   })
 }
 
-// Edicion/correccion administrativa de un control (odometro y/o lecturas, abierto o cerrado).
-// El chofer nunca corrige lecturas (no tiene esta ruta). Operaciones puede
-// corregir el odometro inicial mientras el control siga abierto; ADMIN y
-// combustible/taller pueden corregir todo, incluso despues del cierre.
-const editarControl = async (controlId, datos, { correccionCompleta = false } = {}) => {
+// Huellas (correcciones y revision) solo para el panel: la app del chofer usa
+// controlIncludeBasico y no recibe nombres del personal.
+const controlIncludePanel = {
+  ...controlIncludeBasico,
+  huellas: { orderBy: { createdAt: 'desc' }, take: 50 }
+}
+
+const fmtNumero = (valor, decimales = 1) => (valor === null || valor === undefined || !Number.isFinite(Number(valor)) ? '-' : Number(valor).toFixed(decimales))
+const describirLectura = (lectura) => {
+  if (!lectura) return '-'
+  if (lectura.modo === 'FULL') return `${fmtNumero(lectura.litros)} L (lleno)`
+  if (lectura.modo === 'MANUAL') return `${fmtNumero(lectura.litros)} L (litros escritos)`
+  return `${fmtNumero(lectura.litros)} L (${fmtNumero(lectura.alturaCm)} cm)`
+}
+
+// Lecturas corregidas desde el panel. Por tanque se acepta `litros` (se
+// guarda tal cual) o `alturaCm` (se convierte con la tabla de calibracion).
+// Un tanque que no viene en la correccion conserva su lectura anterior: asi
+// se puede corregir solo un tanque, o solo el odometro.
+const calcularLecturasCorregidas = (tanques, lecturas = [], previas = []) => {
+  const nuevas = new Map((lecturas || []).map((lectura) => [Number(lectura.numero), lectura]))
+  const anteriores = new Map((previas || []).map((lectura) => [Number(lectura.numero), lectura]))
+  let litrosTotal = 0
+  const detalle = tanques.map((tanque) => {
+    const lectura = nuevas.get(tanque.numero)
+    const tieneLitros = lectura && lectura.litros !== undefined && lectura.litros !== null && lectura.litros !== ''
+    const tieneCm = lectura && lectura.alturaCm !== undefined && lectura.alturaCm !== null && lectura.alturaCm !== ''
+    let resultado
+    if (tieneLitros) {
+      const litros = Number(lectura.litros)
+      if (!Number.isFinite(litros) || litros < 0 || litros > tanque.capacidadLitros) {
+        throw { status: 400, message: `Litros invalidos en el tanque ${tanque.numero}: deben estar entre 0 y ${tanque.capacidadLitros}` }
+      }
+      resultado = { numero: tanque.numero, alturaCm: null, litros, fueraDeRango: false, modo: 'MANUAL' }
+    } else if (tieneCm) {
+      if (tanque.requiereVarilla === false) throw { status: 400, message: `El tanque ${tanque.numero} no usa varilla: corrige sus litros` }
+      const { litros, fueraDeRango } = interpolarLitros(tanque, lectura.alturaCm)
+      resultado = { numero: tanque.numero, alturaCm: Number(lectura.alturaCm), litros, fueraDeRango }
+    } else if (anteriores.has(tanque.numero)) {
+      resultado = anteriores.get(tanque.numero)
+    } else if (tanque.requiereVarilla === false) {
+      resultado = { numero: tanque.numero, alturaCm: null, litros: tanque.capacidadLitros, fueraDeRango: false, modo: 'FULL' }
+    } else {
+      throw { status: 400, message: `Falta la lectura del tanque ${tanque.numero}` }
+    }
+    litrosTotal += Number(resultado.litros) || 0
+    return resultado
+  })
+  return { detalle, litrosTotal }
+}
+
+const cambiosDeLecturas = (etiqueta, antes = [], despues = []) => {
+  const previas = new Map((antes || []).map((lectura) => [Number(lectura.numero), lectura]))
+  return despues
+    .filter((lectura) => {
+      const previa = previas.get(Number(lectura.numero))
+      return !previa || previa.litros !== lectura.litros || previa.alturaCm !== lectura.alturaCm || previa.modo !== lectura.modo
+    })
+    .map((lectura) => ({ campo: `${etiqueta} tanque ${lectura.numero}`, antes: describirLectura(previas.get(Number(lectura.numero))), despues: describirLectura(lectura) }))
+}
+
+const usuarioHuella = (usuario) => ({ usuarioId: usuario?.id || null, usuarioNombre: String(usuario?.nombre || usuario?.email || 'Usuario').slice(0, 120) })
+
+const errorRevisado = (control) => ({
+  status: 409,
+  message: `Este control ya fue revisado por ${control.revisadoPorNombre || 'otro usuario'}: no admite correcciones. Solo un administrador puede quitar la revision.`
+})
+
+// Correccion desde el panel (ADMIN, OPERACIONES y COMBUSTIBLE_TALLER; el
+// chofer no tiene esta ruta). Cada campo es opcional: odometros, lecturas
+// iniciales y lecturas finales (por tanque en litros o cm de varilla). Queda
+// una huella con quien corrigio, cuando y que valor habia antes. Un control
+// revisado (check) no admite correcciones.
+const editarControl = async (controlId, datos, usuario) => {
   const control = await prisma.controlCombustible.findUniqueOrThrow({ where: { id: controlId } })
-  if (!correccionCompleta) {
-    const campos = Object.keys(datos || {}).filter((campo) => datos[campo] !== undefined)
-    if (campos.some((campo) => campo !== 'odometroInicial')) {
-      throw { status: 403, message: 'Solo administracion o combustible y taller pueden corregir las lecturas de varilla o el cierre' }
-    }
-    if (control.estado !== 'ABIERTO') {
-      throw { status: 409, message: 'El control ya esta cerrado: solo administracion o combustible y taller pueden corregirlo' }
-    }
+  if (control.revisadoAt) throw errorRevisado(control)
+  const cerrado = control.estado === 'CERRADO'
+  if (!cerrado && (datos.odometroFinal !== undefined || datos.lecturasFinales !== undefined)) {
+    throw { status: 409, message: 'El control sigue abierto: la lectura final se registra al cerrarlo' }
   }
   const configuracion = await requerirConfiguracionConTanques(control.camionId)
 
   const data = {}
-  if (datos.odometroInicial !== undefined) {
-    const valor = Number(datos.odometroInicial)
-    if (!Number.isFinite(valor) || valor < 0) throw { status: 400, message: 'Odometro inicial invalido' }
-    data.odometroInicial = valor
+  const cambios = []
+  const leerOdometro = (valor, nombre) => {
+    const numero = Number(valor)
+    if (valor === '' || valor === null || !Number.isFinite(numero) || numero < 0) throw { status: 400, message: `${nombre} invalido` }
+    return numero
   }
-  if (datos.lecturasIniciales !== undefined) {
-    const { detalle, litrosTotal } = calcularLecturas(configuracion.tanques, datos.lecturasIniciales)
-    data.lecturasInicialesTanques = detalle
-    data.litrosInicialesTotal = litrosTotal
+  if (datos.odometroInicial !== undefined) {
+    const valor = leerOdometro(datos.odometroInicial, 'Odometro inicial')
+    if (valor !== control.odometroInicial) {
+      data.odometroInicial = valor
+      cambios.push({ campo: 'Odometro inicial', antes: `${fmtNumero(control.odometroInicial, 0)} km`, despues: `${fmtNumero(valor, 0)} km` })
+    }
   }
   if (datos.odometroFinal !== undefined) {
-    const valor = Number(datos.odometroFinal)
-    if (!Number.isFinite(valor) || valor < 0) throw { status: 400, message: 'Odometro final invalido' }
-    data.odometroFinal = valor
+    const valor = leerOdometro(datos.odometroFinal, 'Odometro final')
+    if (valor !== control.odometroFinal) {
+      data.odometroFinal = valor
+      cambios.push({ campo: 'Odometro final', antes: `${fmtNumero(control.odometroFinal, 0)} km`, despues: `${fmtNumero(valor, 0)} km` })
+    }
+  }
+  if (datos.lecturasIniciales !== undefined) {
+    const { detalle, litrosTotal } = calcularLecturasCorregidas(configuracion.tanques, datos.lecturasIniciales, control.lecturasInicialesTanques)
+    const cambiosTanques = cambiosDeLecturas('Inicial', control.lecturasInicialesTanques, detalle)
+    if (cambiosTanques.length > 0) {
+      data.lecturasInicialesTanques = detalle
+      data.litrosInicialesTotal = litrosTotal
+      cambios.push(...cambiosTanques)
+    }
   }
   if (datos.lecturasFinales !== undefined) {
-    const { detalle, litrosTotal } = calcularLecturas(configuracion.tanques, datos.lecturasFinales)
-    data.lecturasFinalesTanques = detalle
-    data.litrosFinalesTotal = litrosTotal
+    const { detalle, litrosTotal } = calcularLecturasCorregidas(configuracion.tanques, datos.lecturasFinales, control.lecturasFinalesTanques)
+    const cambiosTanques = cambiosDeLecturas('Final', control.lecturasFinalesTanques, detalle)
+    if (cambiosTanques.length > 0) {
+      data.lecturasFinalesTanques = detalle
+      data.litrosFinalesTotal = litrosTotal
+      cambios.push(...cambiosTanques)
+    }
   }
 
-  if (Object.keys(data).length === 0) throw { status: 400, message: 'No hay cambios para guardar' }
+  if (cambios.length === 0) throw { status: 400, message: 'No hay cambios para guardar' }
   const inicial = data.odometroInicial ?? control.odometroInicial
   const final = data.odometroFinal ?? control.odometroFinal
   if (final !== null && final !== undefined && final <= inicial) {
     throw { status: 400, message: 'El odometro final debe ser mayor que el inicial' }
   }
 
-  await prisma.controlCombustible.update({ where: { id: controlId }, data })
-  return recalcularCierre(controlId)
+  // updateMany con revisadoAt null: si otro usuario marco el check mientras
+  // tanto, la correccion no se aplica.
+  await prisma.$transaction(async (tx) => {
+    const { count } = await tx.controlCombustible.updateMany({ where: { id: controlId, revisadoAt: null }, data })
+    if (count === 0) throw errorRevisado(await tx.controlCombustible.findUnique({ where: { id: controlId } }) || control)
+    await tx.huellaControlCombustible.create({ data: { controlCombustibleId: controlId, accion: 'CORRECCION', ...usuarioHuella(usuario), cambios } })
+  })
+  await recalcularCierre(controlId)
+  return prisma.controlCombustible.findUniqueOrThrow({ where: { id: controlId }, include: controlIncludePanel })
+}
+
+// Check de revision: el control cerrado queda conforme y bloqueado.
+const revisarControl = async (controlId, usuario) => {
+  const control = await prisma.controlCombustible.findUniqueOrThrow({ where: { id: controlId } })
+  if (control.estado !== 'CERRADO') throw { status: 409, message: 'Solo se puede revisar un control cerrado' }
+  if (control.revisadoAt) throw { status: 409, message: `Este control ya fue revisado por ${control.revisadoPorNombre || 'otro usuario'}` }
+  const huella = usuarioHuella(usuario)
+  await prisma.$transaction(async (tx) => {
+    const { count } = await tx.controlCombustible.updateMany({
+      where: { id: controlId, revisadoAt: null },
+      data: { revisadoAt: new Date(), revisadoPorId: huella.usuarioId, revisadoPorNombre: huella.usuarioNombre }
+    })
+    if (count === 0) throw { status: 409, message: 'Este control ya fue revisado' }
+    await tx.huellaControlCombustible.create({ data: { controlCombustibleId: controlId, accion: 'REVISION', ...huella } })
+  })
+  return prisma.controlCombustible.findUniqueOrThrow({ where: { id: controlId }, include: controlIncludePanel })
+}
+
+// Solo ADMIN: quita el check para permitir una correccion. Queda huella de
+// quien lo quito y de quien lo habia marcado.
+const anularRevision = async (controlId, usuario) => {
+  const control = await prisma.controlCombustible.findUniqueOrThrow({ where: { id: controlId } })
+  if (!control.revisadoAt) throw { status: 409, message: 'Este control no esta revisado' }
+  await prisma.$transaction(async (tx) => {
+    await tx.controlCombustible.update({ where: { id: controlId }, data: { revisadoAt: null, revisadoPorId: null, revisadoPorNombre: null } })
+    await tx.huellaControlCombustible.create({
+      data: {
+        controlCombustibleId: controlId,
+        accion: 'REVISION_ANULADA',
+        ...usuarioHuella(usuario),
+        cambios: [{ campo: 'Revision', antes: `Revisado por ${control.revisadoPorNombre || '-'}`, despues: 'Sin revisar' }]
+      }
+    })
+  })
+  return prisma.controlCombustible.findUniqueOrThrow({ where: { id: controlId }, include: controlIncludePanel })
 }
 
 // --- Consultas --------------------------------------------------------------
 
-const listarControles = async ({ camionId, choferId, viajeId, estado, clasificacion, page = 1, pageSize = 20 } = {}) => {
+const listarControles = async ({ camionId, choferId, viajeId, estado, clasificacion, page = 1, pageSize = 20 } = {}, { conHuellas = false } = {}) => {
   const where = {}
   if (camionId) where.camionId = camionId
   if (choferId) where.choferId = choferId
@@ -481,7 +609,7 @@ const listarControles = async ({ camionId, choferId, viajeId, estado, clasificac
   const [items, total] = await Promise.all([
     prisma.controlCombustible.findMany({
       where,
-      include: controlIncludeBasico,
+      include: conHuellas ? controlIncludePanel : controlIncludeBasico,
       orderBy: { createdAt: 'desc' },
       take,
       skip
@@ -492,8 +620,8 @@ const listarControles = async ({ camionId, choferId, viajeId, estado, clasificac
   return { items, total, page: Math.max(Number(page) || 1, 1), pageSize: take }
 }
 
-const obtenerControl = async (id) => {
-  return prisma.controlCombustible.findUniqueOrThrow({ where: { id }, include: controlIncludeBasico })
+const obtenerControl = async (id, { conHuellas = false } = {}) => {
+  return prisma.controlCombustible.findUniqueOrThrow({ where: { id }, include: conHuellas ? controlIncludePanel : controlIncludeBasico })
 }
 
 const obtenerMisControlesAbiertos = async (choferId) => {
@@ -588,7 +716,7 @@ const obtenerNivelActual = async (camionId) => {
   const ultimoCerrado = await prisma.controlCombustible.findFirst({
     where: { camionId, estado: 'CERRADO', litrosFinalesTotal: { not: null } },
     orderBy: { cerradoAt: 'desc' },
-    select: { id: true, litrosFinalesTotal: true, cerradoAt: true }
+    select: { id: true, litrosFinalesTotal: true, cerradoAt: true, revisadoAt: true, revisadoPorNombre: true }
   })
   if (ultimoCerrado) {
     return {
@@ -597,7 +725,9 @@ const obtenerNivelActual = async (camionId) => {
       nivelEstimado: ultimoCerrado.litrosFinalesTotal,
       fuente: 'ULTIMO_CIERRE',
       actualizadoAt: ultimoCerrado.cerradoAt,
-      controlId: ultimoCerrado.id
+      controlId: ultimoCerrado.id,
+      revisadoAt: ultimoCerrado.revisadoAt,
+      revisadoPorNombre: ultimoCerrado.revisadoPorNombre
     }
   }
 
@@ -612,6 +742,8 @@ module.exports = {
   eliminarEvento,
   cerrarControl,
   editarControl,
+  revisarControl,
+  anularRevision,
   listarControles,
   obtenerControl,
   obtenerMisControlesAbiertos,

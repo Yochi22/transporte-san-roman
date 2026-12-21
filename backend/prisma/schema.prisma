@@ -110,6 +110,12 @@ enum OrigenGasto {
   ADMIN
 }
 
+enum AccionHuellaCombustible {
+  CORRECCION
+  REVISION
+  REVISION_ANULADA
+}
+
 enum TipoMantenimiento {
   REPARACION
   CAMBIO_ACEITE
@@ -577,14 +583,40 @@ model ControlCombustible {
   createdAt    DateTime  @default(now()) @map("created_at")
   cerradoAt    DateTime? @map("cerrado_at")
 
+  // Check de revision de operaciones/admin despues del cierre. Mientras este
+  // marcado, el control no admite correcciones; solo ADMIN puede quitarlo.
+  // El nombre se guarda como fotografia (huella), no se recalcula.
+  revisadoAt        DateTime? @map("revisado_at")
+  revisadoPorId     String?   @map("revisado_por_id")
+  revisadoPorNombre String?   @map("revisado_por_nombre")
+
   viaje   Viaje?              @relation(fields: [viajeId], references: [id])
   camion  Camion              @relation(fields: [camionId], references: [id])
   chofer  Chofer?             @relation(fields: [choferId], references: [id])
   eventos EventoCombustible[]
+  huellas HuellaControlCombustible[]
 
   @@index([camionId, estado])
   @@index([choferId])
   @@map("controles_combustible")
+}
+
+// Huella de quien corrigio, reviso o quito la revision de un control de
+// combustible. Solo se agregan filas: es la trazabilidad del control.
+model HuellaControlCombustible {
+  id                   String                  @id @default(uuid())
+  controlCombustibleId String                  @map("control_combustible_id")
+  accion               AccionHuellaCombustible
+  usuarioId            String?                 @map("usuario_id")
+  usuarioNombre        String                  @map("usuario_nombre")
+  // Lista de { campo, antes, despues } en una correccion; null en revision.
+  cambios              Json?
+  createdAt            DateTime                @default(now()) @map("created_at")
+
+  controlCombustible ControlCombustible @relation(fields: [controlCombustibleId], references: [id], onDelete: Cascade)
+
+  @@index([controlCombustibleId, createdAt])
+  @@map("huellas_control_combustible")
 }
 
 model EventoCombustible {

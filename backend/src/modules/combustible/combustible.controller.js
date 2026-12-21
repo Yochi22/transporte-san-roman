@@ -12,7 +12,7 @@ const guardarConfiguracion = async (req, res) => {
 }
 
 const listarControles = async (req, res) => {
-  const resultado = await service.listarControles(req.query)
+  const resultado = await service.listarControles(req.query, { conHuellas: true })
   return ok(res, resultado)
 }
 
@@ -27,7 +27,7 @@ const obtenerNivelActual = async (req, res) => {
 }
 
 const obtenerControl = async (req, res) => {
-  const control = await service.obtenerControl(req.params.id)
+  const control = await service.obtenerControl(req.params.id, { conHuellas: true })
   return ok(res, control)
 }
 
@@ -52,8 +52,18 @@ const cerrarControl = async (req, res) => {
 }
 
 const editarControl = async (req, res) => {
-  const control = await service.editarControl(req.params.id, req.body, { correccionCompleta: ['ADMIN', 'COMBUSTIBLE_TALLER'].includes(req.usuario.rol) })
-  return ok(res, control, 'Control de combustible actualizado')
+  const control = await service.editarControl(req.params.id, req.body || {}, req.usuario)
+  return ok(res, control, 'Control de combustible corregido')
+}
+
+const revisarControl = async (req, res) => {
+  const control = await service.revisarControl(req.params.id, req.usuario)
+  return ok(res, control, 'Control de combustible revisado')
+}
+
+const anularRevision = async (req, res) => {
+  const control = await service.anularRevision(req.params.id, req.usuario)
+  return ok(res, control, 'Revision quitada')
 }
 
 module.exports = {
@@ -67,5 +77,7 @@ module.exports = {
   registrarEvento,
   eliminarEvento,
   cerrarControl,
-  editarControl
+  editarControl,
+  revisarControl,
+  anularRevision
 }

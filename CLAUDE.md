@@ -155,6 +155,7 @@ No mezcles procedimientos del modo unificado con el Compose separado sin adaptar
 - `Viaje.relacionGastosArchivo`/`relacionGastosSubidaAt`: nombre del archivo (no la imagen) y fecha de subida de la foto de relacion de gastos. El archivo real vive en `RELACION_GASTOS_PATH` (volumen Docker `relacion_gastos`), nunca en una columna de la base.
 - `ConfiguracionCombustibleCamion`, `TanqueCombustible` y `PuntoCalibracionTanque`: ficha de combustible por unidad (1 o 2 tanques, tabla de calibracion cm->litros, umbrales de rendimiento optimo/deficiente; debajo del deficiente es critico). Solo `ADMIN` la edita.
 - `ControlCombustible` y `EventoCombustible`: un control por unidad entre lectura inicial y final (odometro + varilla por tanque, convertida a litros via interpolacion lineal sobre la tabla de calibracion), con eventos de recarga/transferencia durante el viaje. Una transferencia a otra unidad crea automaticamente el evento espejo en el control de la unidad destino (exige que ese control este `ABIERTO`). Al cerrar se calculan `kmRecorridos`, `consumoNetoLitros`, `rendimientoKmLitro` y `clasificacion`. Independiente de `estadoLogistico`/`estadoFinanciero` del viaje: no bloquea ni depende del cierre/liquidacion.
+- Revision y huella de combustible: `ControlCombustible.revisadoAt/revisadoPorId/revisadoPorNombre` es el check de revision tras el cierre (bloquea correcciones y borrado de eventos; solo `ADMIN` lo quita). `HuellaControlCombustible` guarda cada correccion, revision y revision anulada con el nombre del usuario como fotografia y la lista `{ campo, antes, despues }`; solo se agregan filas. La app del chofer no recibe huellas (`controlIncludeBasico` vs `controlIncludePanel`).
 - `DocumentoVencimiento`: documento con fecha de vencimiento que pertenece a exactamente un `Chofer` o un `Camion` (restriccion `CHECK` en la base; `onDelete: Cascade`). Hay un solo registro por tipo y dueno (`@@unique`): al renovar se actualiza la fecha, no se acumula historial. `tipo` es texto validado contra `backend/src/modules/documentos/documentos.catalogo.js` (no es enum, para agregar tipos sin migracion). `fechaVencimiento` es `DATE` y nulo significa "no vence".
 
 Estados principales:
@@ -365,7 +366,9 @@ El rol `COMBUSTIBLE_TALLER` (middleware `rolesPermitidos`, `backend/src/middlewa
 | `GET /api/combustible/controles/resumen` | A/O | Promedios de rendimiento por camion y por chofer |
 | `GET /api/combustible/controles/:id` | A/O | Detalle de un control con sus eventos |
 | `POST /api/combustible/controles` | A/O | Abre un control (fallback manual; normalmente lo abre el chofer) |
-| `PATCH /api/combustible/controles/:id` | ADMIN y COMBUSTIBLE_TALLER; OPERACIONES limitado | ADMIN y COMBUSTIBLE_TALLER corrigen lecturas/odometros, tambien de un control cerrado (recalcula km, consumo, rendimiento y clasificacion); OPERACIONES solo el odometro inicial mientras el control este abierto. El chofer no corrige |
+| `PATCH /api/combustible/controles/:id` | A/O y COMBUSTIBLE_TALLER | Corrige odometros y lecturas, tambien de un control cerrado, cada campo opcional; por tanque acepta `litros` o `alturaCm` y un tanque omitido conserva su lectura. Recalcula km, consumo, rendimiento y clasificacion y deja huella. 409 si el control esta revisado. El chofer no corrige |
+| `POST /api/combustible/controles/:id/revisar` | A/O y COMBUSTIBLE_TALLER | Marca el check de revision de un control cerrado, con huella |
+| `DELETE /api/combustible/controles/:id/revisar` | ADMIN | Quita el check para permitir correcciones, con huella |
 | `POST /api/combustible/controles/:id/eventos` | A/O | Registra recarga/transferencia (fallback manual) |
 | `DELETE /api/combustible/controles/:id/eventos/:eventoId` | ADMIN | Elimina un evento erroneo, recalcula si el control ya esta cerrado |
 | `POST /api/combustible/controles/:id/cerrar` | A/O | Cierra con lectura final (fallback manual) |
@@ -385,7 +388,7 @@ El rol `COMBUSTIBLE_TALLER` (middleware `rolesPermitidos`, `backend/src/middlewa
 
 No existe endpoint independiente de reportes para ADMIN/OPERACIONES: se cargan dentro de viajes y se crean desde WhatsApp o desde la app del chofer. Los controladores de viaje filtran informacion financiera para `OPERACIONES`; conserva ese filtrado al agregar campos. `ReporteChofer.origen` distingue `WHATSAPP` de `APP`.
 
-El combustible sigue el mismo principio de doble canal: `backend/src/modules/combustible/combustible.service.js` es la unica fuente de verdad para abrir/registrar eventos/cerrar un control, y tanto `/api/combustible/*` (operador, con capacidad de correccion) como `/api/mi/combustible/*` (chofer, auto-servicio sobre su propio viaje/unidad) llaman a las mismas funciones. El chofer normalmente carga sus propias lecturas y eventos; operaciones/admin pueden ver, abrir/cerrar/registrar como respaldo manual, `ADMIN` y `COMBUSTIBLE_TALLER` pueden corregir lecturas y odometros, tambien de un control cerrado (boton "Corregir odometros" en el historico); `OPERACIONES` solo el odometro inicial mientras el control siga abierto (boton "Corregir odometro inicial"). Solo `ADMIN` borra un evento. El chofer nunca corrige lecturas.
+El combustible sigue el mismo principio de doble canal: `backend/src/modules/combustible/combustible.service.js` es la unica fuente de verdad para abrir/registrar eventos/cerrar un control, y tanto `/api/combustible/*` (operador, con capacidad de correccion) como `/api/mi/combustible/*` (chofer, auto-servicio sobre su propio viaje/unidad) llaman a las mismas funciones. El chofer normalmente carga sus propias lecturas y eventos; operaciones/admin pueden ver, abrir/cerrar/registrar como respaldo manual, `ADMIN`, `OPERACIONES` y `COMBUSTIBLE_TALLER` pueden corregir el cierre (odometros, litros o cm de varilla por tanque, por separado) desde Historico o Nivel actual por unidad ("Corregir cierre"), y marcar el control como revisado ("Marcar revisado"). Cada accion deja huella con el nombre del usuario, visible en el detalle del historico y en el Excel (correcciones y revisado por). Un control revisado no admite correcciones ni borrado de eventos; solo `ADMIN` quita la revision ("Quitar revision"), tambien con huella. Corregir el cierre cambia el nivel actual de la unidad, pero no recalcula la diferencia de apertura ya guardada en el control siguiente. Solo `ADMIN` borra un evento. El chofer nunca corrige lecturas.
 
 Autoservicio del chofer (`/api/mi`, rol `CHOFER`, requiere `autenticar` + `soloChofer`):
 
@@ -1049,6 +1052,15 @@ Para los pasos nuevos del chofer, la migracion esperada es `20261208120000_add_p
 3. Prueba "Saltar y marcar" en la llegada de la descarga.
 4. Termina con "Regresamos / Disponible": la foto se toma desde el recuadro grande y se ve en miniatura antes de confirmar.
 5. Elimina el viaje y chofer de prueba solo si no representan operacion real.
+
+Para la revision y huella de combustible, la migracion esperada es `20261221120000_add_fuel_control_review_audit`. Es aditiva: agrega `controles_combustible.revisado_at`, `revisado_por_id` y `revisado_por_nombre` (nullable), el enum `AccionHuellaCombustible` y la tabla `huellas_control_combustible` con RLS y sin grants a `PUBLIC`/`anon`/`authenticated`. No rellena datos ni necesita variables nuevas. Despliega migracion, backend y frontend juntos: el backend nuevo consulta la tabla al listar controles. Validacion especifica tras desplegar:
+
+1. Con `OPERACIONES`, en Combustible > Historico abre un control cerrado y usa "Corregir cierre": cambia solo los litros de un tanque y confirma que cambian litros finales, consumo y rendimiento, y que aparece en "Huella" con tu nombre y el valor anterior.
+2. Corrige solo el odometro final y luego solo los cm de un tanque; confirma una huella por cada correccion.
+3. Usa "Marcar revisado": la columna Revision muestra tu nombre y desaparecen "Corregir cierre" y "Marcar revisado".
+4. Con `ADMIN`, usa "Quitar revision" y confirma la huella; vuelve a marcarlo.
+5. En Nivel actual por unidad, busca esa unidad y confirma el mismo estado de revision.
+6. Exporta a Excel combustible y confirma las columnas Correcciones, Revisado por y Revisado.
 
 ### 13.6 Aplicacion
 
