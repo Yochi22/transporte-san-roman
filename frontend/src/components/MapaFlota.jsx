@@ -84,7 +84,7 @@ export default function MapaFlota({ unidades }) {
           <span className="flex items-center gap-1.5"><span className="mapa-leyenda-punto mapa-leyenda-viejo" /> Sin datos hace mas de {HORAS_GPS_VIGENTE} h</span>
         </p>
       </div>
-      <div className="h-[62vh] min-h-[360px]">
+      <div className="h-[50vh] min-h-[320px] sm:h-[62vh] sm:min-h-[360px]">
         <ErrorDeMapa>
           <Suspense fallback={<p className="p-4 text-sm text-neutral-500">Cargando mapa...</p>}>
             <MapaFlotaLeaflet grupos={grupos} sedes={SEDES_EN_MAPA} />

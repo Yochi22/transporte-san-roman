@@ -199,6 +199,13 @@ select {
   font: inherit;
 }
 
+/* Leaflet usa z-index de 400 a 1000 en sus capas y controles. Sin un
+   contexto propio, en el telefono el mapa queda por encima del menu lateral
+   (z-40) y lo tapa. isolation encierra esas capas dentro del mapa. */
+.leaflet-container {
+  isolation: isolate;
+}
+
 .mapa-pin {
   display: grid;
   width: 30px;
