@@ -26,6 +26,11 @@ const obtenerNivelActual = async (req, res) => {
   return ok(res, nivel)
 }
 
+const listarNiveles = async (req, res) => {
+  const resultado = await service.listarNiveles(req.query)
+  return ok(res, resultado)
+}
+
 const obtenerControl = async (req, res) => {
   const control = await service.obtenerControl(req.params.id, { conHuellas: true })
   return ok(res, control)
@@ -72,6 +77,7 @@ module.exports = {
   listarControles,
   obtenerResumen,
   obtenerNivelActual,
+  listarNiveles,
   obtenerControl,
   abrirControl,
   registrarEvento,

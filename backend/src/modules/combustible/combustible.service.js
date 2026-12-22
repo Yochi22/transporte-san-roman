@@ -734,6 +734,74 @@ const obtenerNivelActual = async (camionId) => {
   return { placa: camion.placa, capacidadTotal, nivelEstimado: null, fuente: 'SIN_DATOS', actualizadoAt: null, controlId: null }
 }
 
+// Lista paginada del nivel de cada unidad activa que tenga datos: si tiene un
+// control abierto, lectura inicial + eventos; si no, lo que marco su ultimo
+// cierre. Mismo criterio que obtenerNivelActual. La flota es chica, asi que se
+// arma completa en memoria y se pagina al final (orden por placa).
+const listarNiveles = async ({ camionId, page = 1, pageSize = 20 } = {}) => {
+  const take = Math.min(Math.max(Number(pageSize) || 20, 1), 100)
+  const pagina = Math.max(Number(page) || 1, 1)
+  const filtroCamion = { activo: true, ...(camionId ? { id: String(camionId) } : {}) }
+  const camionSelect = { select: { id: true, placa: true, tipoVehiculo: true } }
+  const choferSelect = { select: { id: true, nombre: true } }
+
+  const [abiertos, cerrados] = await Promise.all([
+    prisma.controlCombustible.findMany({
+      where: { estado: 'ABIERTO', camion: filtroCamion },
+      select: { id: true, camionId: true, litrosInicialesTotal: true, createdAt: true, camion: camionSelect, chofer: choferSelect, eventos: { select: { tipo: true, litros: true, createdAt: true } } }
+    }),
+    prisma.controlCombustible.findMany({
+      where: { estado: 'CERRADO', litrosFinalesTotal: { not: null }, camion: filtroCamion },
+      distinct: ['camionId'],
+      orderBy: [{ camionId: 'asc' }, { cerradoAt: 'desc' }],
+      select: { id: true, camionId: true, litrosFinalesTotal: true, cerradoAt: true, revisadoAt: true, revisadoPorNombre: true, camion: camionSelect, chofer: choferSelect }
+    })
+  ])
+
+  const porCamion = new Map()
+  for (const control of cerrados) {
+    porCamion.set(control.camionId, {
+      camionId: control.camionId,
+      placa: control.camion.placa,
+      tipoVehiculo: control.camion.tipoVehiculo,
+      chofer: control.chofer?.nombre || null,
+      nivelEstimado: control.litrosFinalesTotal,
+      fuente: 'ULTIMO_CIERRE',
+      actualizadoAt: control.cerradoAt,
+      controlId: control.id,
+      revisadoAt: control.revisadoAt,
+      revisadoPorNombre: control.revisadoPorNombre
+    })
+  }
+  // Un control abierto manda sobre el ultimo cierre de la misma unidad.
+  for (const control of abiertos) {
+    const totales = sumarEventos(control.eventos)
+    const ultimoEvento = control.eventos.reduce((ultima, evento) => (!ultima || evento.createdAt > ultima ? evento.createdAt : ultima), null)
+    porCamion.set(control.camionId, {
+      camionId: control.camionId,
+      placa: control.camion.placa,
+      tipoVehiculo: control.camion.tipoVehiculo,
+      chofer: control.chofer?.nombre || null,
+      nivelEstimado: control.litrosInicialesTotal + totales.recargas + totales.transferenciasEntrada - totales.transferenciasSalida,
+      fuente: 'CONTROL_ABIERTO',
+      actualizadoAt: ultimoEvento || control.createdAt,
+      controlId: control.id,
+      revisadoAt: null,
+      revisadoPorNombre: null
+    })
+  }
+
+  const filas = [...porCamion.values()].sort((a, b) => a.placa.localeCompare(b.placa, 'es'))
+  const configuraciones = await prisma.configuracionCombustibleCamion.findMany({
+    where: { camionId: { in: filas.map((fila) => fila.camionId) } },
+    select: { camionId: true, tanques: { select: { capacidadLitros: true } } }
+  })
+  const capacidades = new Map(configuraciones.map((config) => [config.camionId, config.tanques.reduce((total, tanque) => total + tanque.capacidadLitros, 0)]))
+
+  const items = filas.slice((pagina - 1) * take, pagina * take).map((fila) => ({ ...fila, capacidadTotal: capacidades.get(fila.camionId) || 0 }))
+  return { items, total: filas.length, page: pagina, pageSize: take }
+}
+
 module.exports = {
   obtenerConfiguracion,
   guardarConfiguracion,
@@ -749,5 +817,6 @@ module.exports = {
   obtenerMisControlesAbiertos,
   obtenerControlesAbiertosPorCamiones,
   obtenerResumen,
-  obtenerNivelActual
+  obtenerNivelActual,
+  listarNiveles
 }

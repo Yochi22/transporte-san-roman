@@ -369,6 +369,8 @@ El rol `COMBUSTIBLE_TALLER` (middleware `rolesPermitidos`, `backend/src/middlewa
 | `PUT /api/combustible/configuracion/:camionId` | ADMIN | Crea/edita tanques, calibracion y umbrales |
 | `GET /api/combustible/controles` | A/O | Lista controles, filtra por camion/chofer/estado/clasificacion |
 | `GET /api/combustible/controles/resumen` | A/O | Promedios de rendimiento por camion y por chofer |
+| `GET /api/combustible/nivel` | A/O y COMBUSTIBLE_TALLER | Lista paginada del nivel estimado de cada unidad activa con controles (control abierto: inicial + eventos; si no, ultimo cierre), orden por placa; filtra por `camionId` |
+| `GET /api/combustible/nivel/:camionId` | A/O y COMBUSTIBLE_TALLER | Nivel estimado de una unidad |
 | `GET /api/combustible/controles/:id` | A/O | Detalle de un control con sus eventos |
 | `POST /api/combustible/controles` | A/O | Abre un control (fallback manual; normalmente lo abre el chofer) |
 | `PATCH /api/combustible/controles/:id` | A/O y COMBUSTIBLE_TALLER | Corrige odometros y lecturas, tambien de un control cerrado, cada campo opcional; por tanque acepta `litros` o `alturaCm` y un tanque omitido conserva su lectura. Recalcula km, consumo, rendimiento y clasificacion y deja huella. 409 si el control esta revisado. El chofer no corrige |

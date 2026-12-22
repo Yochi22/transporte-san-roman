@@ -3033,87 +3033,138 @@ function CombustibleView({ camiones, choferes, viajesActivos, controlesAbiertos,
   )
 }
 
-const FUENTE_NIVEL_LABEL = {
-  CONTROL_ABIERTO: 'Calculado desde el control abierto',
-  ULTIMO_CIERRE: 'Lectura del ultimo cierre',
-  SIN_DATOS: 'Sin controles registrados para esta unidad',
-}
-
-// Busca una unidad por placa y responde "cuanto deberia tener ahora", sin
-// necesidad de medir con varilla: si tiene un control abierto, parte de la
-// lectura inicial mas los eventos registrados; si no, usa lo que marco el
-// ultimo cierre. Es una consulta directa, no agrega ningun dato nuevo.
+// Lista paginada de "cuanto deberia tener ahora" cada unidad, sin medir con
+// varilla: con un control abierto parte de la lectura inicial mas los eventos;
+// si no, usa lo que marco el ultimo cierre. Solo aparecen unidades activas con
+// algun control. El buscador filtra la lista a una unidad.
 function NivelActualCombustibleView({ camiones, esAdmin }) {
   const [camionId, setCamionId] = useState('')
-  const [nivel, setNivel] = useState(null)
-  const [loading, setLoading] = useState(false)
+  const [page, setPage] = useState(1)
+  const [data, setData] = useState({ items: [], total: 0, pageSize: 20 })
+  const [loading, setLoading] = useState(true)
   const [recarga, setRecarga] = useState(0)
 
   useEffect(() => {
-    if (!camionId) { setNivel(null); return }
     let active = true
-    setLoading(true)
-    api.get(`/combustible/nivel/${camionId}`)
-      .then(({ data }) => { if (active) setNivel(data?.data || null) })
+    api.get('/combustible/nivel', { params: { camionId: camionId || undefined, page, pageSize: 20 } })
+      .then(({ data: response }) => { if (active) setData(response?.data || { items: [], total: 0, pageSize: 20 }) })
+      .catch(() => { if (active) setData({ items: [], total: 0, pageSize: 20 }) })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [camionId, recarga])
+  }, [camionId, page, recarga])
 
-  // El nivel de un ultimo cierre se corrige o revisa sobre ese control.
-  const accionSobreCierre = async (accion) => {
+  // Las acciones trabajan sobre el control del que sale el nivel.
+  const accionSobreControl = async (fila, accion) => {
     try {
-      const { data: response } = await api.get(`/combustible/controles/${nivel.controlId}`)
+      const { data: response } = await api.get(`/combustible/controles/${fila.controlId}`)
       if (await accion(response?.data)) setRecarga((valor) => valor + 1)
     } catch (err) {
       await notifyError(err.response?.data?.mensaje || 'No se pudo cargar el control.')
     }
   }
 
-  const porcentaje = nivel?.nivelEstimado != null && nivel.capacidadTotal > 0
-    ? Math.min(100, Math.round((nivel.nivelEstimado / nivel.capacidadTotal) * 100))
-    : null
+  const porcentaje = (fila) => (fila.capacidadTotal > 0 ? Math.min(100, Math.round((fila.nivelEstimado / fila.capacidadTotal) * 100)) : null)
+  const colorNivel = (pct) => (pct === null ? 'bg-neutral-300' : pct <= 25 ? 'bg-red-500' : pct <= 50 ? 'bg-amber-500' : 'bg-emerald-500')
+  const barra = (fila) => {
+    const pct = porcentaje(fila)
+    return (
+      <div className="h-1.5 w-full overflow-hidden rounded-full bg-neutral-100">
+        <div className={`h-full ${colorNivel(pct)}`} style={{ width: `${pct ?? 0}%` }} />
+      </div>
+    )
+  }
+  const acciones = (fila) => {
+    if (fila.fuente === 'CONTROL_ABIERTO') {
+      return <button type="button" onClick={() => accionSobreControl(fila, corregirControlCombustible)} className="btn-secondary whitespace-nowrap px-2 py-1 text-xs">Corregir apertura</button>
+    }
+    if (fila.revisadoAt) {
+      return esAdmin ? <button type="button" onClick={() => accionSobreControl(fila, quitarRevisionCombustible)} className="btn-secondary whitespace-nowrap px-2 py-1 text-xs">Quitar revision</button> : null
+    }
+    return (
+      <>
+        <button type="button" onClick={() => accionSobreControl(fila, corregirControlCombustible)} className="btn-secondary whitespace-nowrap px-2 py-1 text-xs">Corregir cierre</button>
+        <button type="button" onClick={() => accionSobreControl(fila, revisarControlCombustible)} className="btn-secondary whitespace-nowrap px-2 py-1 text-xs">Marcar revisado</button>
+      </>
+    )
+  }
+  const fuenteCorta = (fila) => (fila.fuente === 'CONTROL_ABIERTO' ? 'Control abierto' : 'Ultimo cierre')
 
   return (
     <section className="space-y-4">
       <div className="max-w-sm">
         <Field label="Buscar unidad por placa">
-          <SearchableSelect value={camionId} options={unitFilterOptions(camiones)} onChange={setCamionId} placeholder="Buscar unidad" />
+          <SearchableSelect value={camionId} options={unitFilterOptions(camiones)} onChange={(value) => { setCamionId(value); setPage(1); setLoading(true) }} placeholder="Todas las unidades" />
         </Field>
       </div>
 
-      {!camionId && <Empty text="Busca una unidad para ver cuanto combustible deberia tener." />}
-      {camionId && loading && <Empty text="Consultando..." />}
-
-      {camionId && !loading && nivel && (
-        <div className="rounded-md border border-neutral-200 bg-white p-4">
-          <p className="text-sm font-semibold">{nivel.placa}</p>
-          {nivel.fuente === 'SIN_DATOS' ? (
-            <p className="mt-2 text-sm text-neutral-500">Esta unidad no tiene ningun control de combustible registrado.</p>
-          ) : (
-            <>
-              <p className="mt-2 text-2xl font-semibold">
-                {nivel.nivelEstimado.toFixed(1)} L
-                {nivel.capacidadTotal > 0 && <span className="text-sm font-normal text-neutral-500"> / {nivel.capacidadTotal} L ({porcentaje}%)</span>}
-              </p>
-              <p className="mt-1 text-xs text-neutral-500">{FUENTE_NIVEL_LABEL[nivel.fuente]} - {formatDate(nivel.actualizadoAt)}</p>
-              {nivel.fuente === 'ULTIMO_CIERRE' && (
-                <div className="mt-3 flex flex-wrap items-center gap-2">
-                  <MarcaRevision control={nivel} />
-                  {!nivel.revisadoAt && (
-                    <>
-                      <button type="button" onClick={() => accionSobreCierre(corregirControlCombustible)} className="btn-secondary">Corregir cierre</button>
-                      <button type="button" onClick={() => accionSobreCierre(revisarControlCombustible)} className="btn-secondary">Marcar revisado</button>
-                    </>
-                  )}
-                  {nivel.revisadoAt && esAdmin && (
-                    <button type="button" onClick={() => accionSobreCierre(quitarRevisionCombustible)} className="btn-secondary">Quitar revision</button>
-                  )}
-                </div>
-              )}
-            </>
-          )}
+      <div className="rounded-md border border-neutral-200 bg-white">
+        <div className="border-b border-neutral-100 px-4 py-3">
+          <p className="text-sm font-semibold">Nivel por unidad</p>
+          <p className="text-xs text-neutral-500">{data.total} {data.total === 1 ? 'unidad' : 'unidades'} con nivel calculado</p>
         </div>
-      )}
+
+        {/* Celular: lista compacta */}
+        <ul className="divide-y divide-neutral-100 sm:hidden">
+          {data.items.map((fila) => (
+            <li key={fila.camionId} className="space-y-1.5 px-4 py-3">
+              <div className="flex items-baseline justify-between gap-2">
+                <p className="truncate text-sm font-semibold">{fila.placa}</p>
+                <p className="shrink-0 text-sm font-semibold">{fila.nivelEstimado.toFixed(1)} L{fila.capacidadTotal > 0 && <span className="font-normal text-neutral-500"> / {fila.capacidadTotal} L</span>}</p>
+              </div>
+              {barra(fila)}
+              <p className="truncate text-xs text-neutral-500">{fuenteCorta(fila)} · {formatDate(fila.actualizadoAt)}{fila.chofer ? ` · ${fila.chofer}` : ''}</p>
+              {fila.fuente === 'ULTIMO_CIERRE' && <div className="text-xs"><MarcaRevision control={fila} /></div>}
+              <div className="flex flex-wrap gap-2 pt-1">{acciones(fila)}</div>
+            </li>
+          ))}
+        </ul>
+
+        <div className="hidden overflow-x-auto sm:block">
+          <table className="w-full min-w-[1000px] text-left text-sm">
+            <thead className="bg-neutral-50 text-xs text-neutral-500">
+              <tr>
+                <th className="px-4 py-3">Unidad</th>
+                <th className="px-4 py-3">Chofer</th>
+                <th className="px-4 py-3">Nivel</th>
+                <th className="w-40 px-4 py-3">Capacidad</th>
+                <th className="px-4 py-3">Fuente</th>
+                <th className="px-4 py-3">Actualizado</th>
+                <th className="px-4 py-3">Revision</th>
+                <th className="px-4 py-3 text-right">Acciones</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.items.map((fila) => {
+                const pct = porcentaje(fila)
+                return (
+                  <tr key={fila.camionId} className="border-t border-neutral-100 align-middle">
+                    <td className="px-4 py-3">
+                      <p className="font-medium">{fila.placa}</p>
+                      <p className="text-xs text-neutral-500">{formatStatus(fila.tipoVehiculo || '')}</p>
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3">{fila.chofer || '-'}</td>
+                    <td className="whitespace-nowrap px-4 py-3 font-semibold">{fila.nivelEstimado.toFixed(1)} L</td>
+                    <td className="px-4 py-3">
+                      {barra(fila)}
+                      <p className="mt-1 text-xs text-neutral-500">{fila.capacidadTotal > 0 ? `${fila.capacidadTotal} L (${pct}%)` : 'Sin tanques'}</p>
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3 text-neutral-600">{fuenteCorta(fila)}</td>
+                    <td className="whitespace-nowrap px-4 py-3 text-neutral-500">{formatDate(fila.actualizadoAt)}</td>
+                    <td className="px-4 py-3 text-xs">{fila.fuente === 'ULTIMO_CIERRE' ? <MarcaRevision control={fila} /> : <span className="text-neutral-400">En curso</span>}</td>
+                    <td className="px-4 py-3"><div className="flex justify-end gap-2">{acciones(fila)}</div></td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+
+        {!loading && data.items.length === 0 && <Empty text={camionId ? 'Esta unidad no tiene ningun control de combustible registrado.' : 'Ninguna unidad tiene controles de combustible todavia.'} />}
+        {loading && data.items.length === 0 && <Empty text="Consultando..." />}
+        <div className="px-4 py-3">
+          <Pagination page={page} total={data.total} pageSize={data.pageSize} onChange={setPage} />
+        </div>
+      </div>
     </section>
   )
 }
