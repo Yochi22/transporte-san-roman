@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import axios from 'axios'
 import { AlertTriangle, CloudOff, Fuel, LogOut, RefreshCw } from 'lucide-react'
 // Tipografia de la marca, servida desde el propio dominio (la CSP no permite fuentes externas).
 import '@fontsource/barlow-semi-condensed/700.css'
@@ -19,6 +20,10 @@ const ESPERA_MS = 15000
 const SIN_SENAL = 'Sin senal. Esta accion necesita conexion; intentalo cuando tengas cobertura.'
 const mensajeError = (err, porDefecto) => (esErrorDeRed(err) ? SIN_SENAL : err.response?.data?.mensaje || porDefecto)
 const VACIO = { chofer: null, viajes: [] }
+// La foto se sigue enviando mientras avance; se corta solo si pasa este
+// tiempo sin subir nada (o, como tope, a los 5 minutos).
+const FOTO_SIN_AVANCE_MS = 30000
+const FOTO_TOPE_MS = 5 * 60000
 const SIN_COMBUSTIBLE = { controlesAbiertos: [], unidadesDisponibles: [] }
 
 export default function ChoferApp({ usuario, onSesionCerrada }) {
@@ -41,6 +46,11 @@ export default function ChoferApp({ usuario, onSesionCerrada }) {
   const [enviando, setEnviando] = useState('')
   const [disponibleAbierto, setDisponibleAbierto] = useState(null)
   const [fotosGastos, setFotosGastos] = useState({})
+  // Fotos que ya llegaron al servidor en esta sesion: si falla el reporte
+  // "disponible" despues, el reintento no vuelve a subirla.
+  const [fotosEnviadas, setFotosEnviadas] = useState({})
+  const [progresoFoto, setProgresoFoto] = useState(null)
+  const cancelarFotoRef = useRef(null)
   const [filtroViajes, setFiltroViajes] = useState('EN_CURSO')
   const [cargadoAt, setCargadoAt] = useState(0)
 
@@ -220,7 +230,7 @@ export default function ChoferApp({ usuario, onSesionCerrada }) {
       return
     }
     // Un viaje liquidado mientras el chofer retornaba ya no recibe la foto.
-    const yaSubida = Boolean(viaje.relacionGastosSubidaAt) || viaje.estadoFinanciero === 'LIQUIDADO'
+    const yaSubida = Boolean(viaje.relacionGastosSubidaAt) || viaje.estadoFinanciero === 'LIQUIDADO' || Boolean(fotosEnviadas[viaje.id])
     const archivo = fotosGastos[viaje.id]
     if (!yaSubida && !archivo) {
       await notifyError('Adjunta la foto de la relacion de gastos antes de marcarte disponible.')
@@ -229,25 +239,65 @@ export default function ChoferApp({ usuario, onSesionCerrada }) {
     setEnviando(clave)
     try {
       if (!yaSubida) {
+        setProgresoFoto({ fase: 'preparando', porcentaje: 0 })
+        // Deja pintar "Preparando foto" antes de que el telefono se ponga a comprimir.
+        await new Promise((resolve) => setTimeout(resolve, 60))
         const comprimida = await comprimirImagen(archivo)
-        const formData = new FormData()
-        formData.append('imagen', comprimida, 'relacion-gastos.jpg')
-        await api.post(`/mi/viaje/${viaje.id}/relacion-gastos`, formData, { timeout: 60000 })
+        await subirFoto(viaje.id, comprimida)
+        setFotosEnviadas((prev) => ({ ...prev, [viaje.id]: true }))
+        setFotosGastos((prev) => { const siguiente = { ...prev }; delete siguiente[viaje.id]; return siguiente })
       }
+      setProgresoFoto({ fase: 'confirmando', porcentaje: 100 })
       await api.post('/mi/reportes', { viajeId: viaje.id, tipoReporte: 'LIBRE', ubicacion }, { timeout: ESPERA_MS })
       await notifySuccess('Reporte enviado', 'Operaciones ya puede verlo en el panel.')
       setDisponibleAbierto(null)
-      setFotosGastos((prev) => { const siguiente = { ...prev }; delete siguiente[viaje.id]; return siguiente })
       await cargar()
     } catch (err) {
-      const mensaje = err.response?.status === 413
-        ? 'La foto supera el limite permitido. Intenta tomarla nuevamente con menor resolucion.'
-        : mensajeError(err, 'No se pudo enviar el reporte.')
-      await notifyError(mensaje)
+      if (axios.isCancel(err) && err.message === 'CANCELADO') {
+        await notifyWarning('Envio cancelado', 'La foto sigue lista. Puedes enviarla cuando tengas mejor senal.')
+      } else {
+        const mensaje = axios.isCancel(err)
+          ? 'La senal no alcanzo para enviar la foto. La foto sigue lista: busca mejor cobertura e intenta de nuevo.'
+          : err.response?.status === 413
+            ? 'La foto supera el limite permitido. Intenta tomarla nuevamente con menor resolucion.'
+            : err instanceof Error && !err.isAxiosError && err.message
+              ? err.message
+              : mensajeError(err, 'No se pudo enviar el reporte.')
+        await notifyError(mensaje)
+      }
     } finally {
+      cancelarFotoRef.current = null
+      setProgresoFoto(null)
       setEnviando('')
     }
   }
+
+  // Sube la foto mostrando el avance. No usa un tiempo fijo: con mala senal
+  // sigue mientras haya progreso y se corta si se queda quieta.
+  const subirFoto = (viajeId, imagen) => new Promise((resolve, reject) => {
+    const fuente = axios.CancelToken.source()
+    let quieta = null
+    const vigilar = () => {
+      clearTimeout(quieta)
+      quieta = setTimeout(() => fuente.cancel('SIN_AVANCE'), FOTO_SIN_AVANCE_MS)
+    }
+    cancelarFotoRef.current = () => fuente.cancel('CANCELADO')
+    const formData = new FormData()
+    formData.append('imagen', imagen, 'relacion-gastos.jpg')
+    setProgresoFoto({ fase: 'subiendo', porcentaje: 0 })
+    vigilar()
+    api.post(`/mi/viaje/${viajeId}/relacion-gastos`, formData, {
+      timeout: FOTO_TOPE_MS,
+      cancelToken: fuente.token,
+      onUploadProgress: (evento) => {
+        vigilar()
+        const total = evento.total || imagen.size
+        if (total) setProgresoFoto({ fase: 'subiendo', porcentaje: Math.min(100, Math.round((evento.loaded / total) * 100)) })
+      },
+    })
+      .then(resolve, reject)
+      .finally(() => { clearTimeout(quieta) })
+  })
 
   // "Regresamos / Disponible" (LIBRE) cierra todos los viajes del chofer a la
   // vez, pero el reporte queda en uno solo: se toma el mas reciente de todos.
@@ -276,7 +326,10 @@ export default function ChoferApp({ usuario, onSesionCerrada }) {
         viaje={viajeDisponible}
         archivo={fotosGastos[viajeDisponible.id] || null}
         onArchivo={(archivo) => setFotosGastos((prev) => ({ ...prev, [viajeDisponible.id]: archivo }))}
+        fotoEnviada={Boolean(fotosEnviadas[viajeDisponible.id])}
         bloqueado={Boolean(enviando)}
+        progreso={progresoFoto}
+        onCancelar={() => cancelarFotoRef.current?.()}
         onVolver={() => setDisponibleAbierto(null)}
         onConfirmar={(ubicacion) => marcarDisponible(viajeDisponible, ubicacion)}
       />
