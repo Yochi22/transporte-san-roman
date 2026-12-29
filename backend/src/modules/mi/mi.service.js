@@ -13,7 +13,7 @@ const textoDisponible = (ubicacion) => (
     : `Disponible en ${ubicacion} (se queda donde descargo, no retorna a la sede)`
 )
 
-const TIPOS_VALIDOS = new Set(['LLEGADA', 'CARGANDO', 'DESCARGADO', 'ESPERANDO_DOCUMENTOS', 'EN_RUTA', 'ESPERANDO_INSTRUCCIONES', 'RETORNANDO', 'LIBRE', 'NOVEDAD', 'OTRO'])
+const TIPOS_VALIDOS = new Set(['LLEGADA', 'CARGANDO', 'DESCARGADO', 'ESPERANDO_DOCUMENTOS', 'EN_RUTA', 'ESPERANDO_INSTRUCCIONES', 'EN_PERNOCTA', 'RETORNANDO', 'LIBRE', 'NOVEDAD', 'OTRO'])
 // Pasos que solo marcan una hora en la parada, sin cambiar su estado.
 const TIPOS_SOLO_HORA = new Set(['LLEGADA', 'ESPERANDO_DOCUMENTOS', 'EN_RUTA'])
 const ESTADOS_PARADA_VALIDOS = new Set(['EN_CURSO', 'COMPLETADA'])
@@ -157,6 +157,9 @@ const registrarReporte = async ({ choferId, viajeId, paradaId, tipoReporte, esta
   if (tipoReporte === 'LIBRE' && !ubicacion?.trim()) {
     throw { status: 400, message: 'Escribe donde quedaron disponibles' }
   }
+  if (tipoReporte === 'EN_PERNOCTA' && !ubicacion?.trim()) {
+    throw { status: 400, message: 'Escribe donde vas a pernoctar' }
+  }
   if (tipoReporte === 'RETORNANDO' && !ubicacion?.trim()) {
     throw { status: 400, message: 'Elige a que sede retornas' }
   }
@@ -197,6 +200,7 @@ const registrarReporte = async ({ choferId, viajeId, paradaId, tipoReporte, esta
     || TEXTO_POR_DEFECTO[`${tipoReporte}:${estadoParadaFinal}`]
     || TEXTO_POR_DEFECTO[tipoReporte]
     || (tipoReporte === 'LIBRE' ? textoDisponible(ubicacion.trim()) : null)
+    || (tipoReporte === 'EN_PERNOCTA' ? `Pernocta en ${ubicacion.trim()}` : null)
     || (tipoReporte === 'RETORNANDO' ? `Retornando a ${ubicacion.trim()}` : 'Reporte enviado desde la app')
 
   return aplicarReporteChofer({

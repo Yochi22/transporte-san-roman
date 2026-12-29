@@ -274,7 +274,7 @@ export default function ViajeChofer({ viaje, bloqueado, yaDisponible, onReporte,
               <p className="text-[13px] text-stone-600">{pernocta.ubicacion || 'Sin lugar'} · desde {formatDate(pernocta.createdAt)}</p>
             </div>
           </div>
-          <button type="button" disabled={bloqueado} onClick={() => onReporte({ tipoReporte: 'EN_RUTA', mensaje: 'Salio de la pernocta, sigue el viaje' })} className="flex h-[52px] items-center justify-center gap-2 rounded-xl bg-tsr-navy font-tsr text-[16px] font-bold text-white disabled:opacity-60">
+          <button type="button" disabled={bloqueado} onClick={() => onReporte({ tipoReporte: 'EN_RUTA', mensaje: 'Salió de la pernocta y sigue el viaje' })} className="flex h-[52px] items-center justify-center gap-2 rounded-xl bg-tsr-navy font-tsr text-[16px] font-bold text-white disabled:opacity-60">
             <Navigation size={18} aria-hidden="true" />
             Salí de la pernocta / sigo el viaje
           </button>
