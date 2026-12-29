@@ -134,9 +134,14 @@ const cerrar = async (req, res) => {
   if (!soloLogistica && req.usuario.rol !== 'ADMIN') {
     return error(res, 'Solo un administrador puede liquidar viajes', 403)
   }
-  const viaje = await service.cerrar(req.params.id, soloLogistica, numeroGuia)
+  const viaje = await service.cerrar(req.params.id, soloLogistica, numeroGuia, req.usuario.nombre || null)
   const mensaje = soloLogistica ? 'Viaje completado logisticamente' : 'Viaje cerrado y liquidado completamente'
   return ok(res, filtrarFinanzas(viaje, req.usuario.rol), mensaje)
+}
+
+const enviarALiquidar = async (req, res) => {
+  const viaje = await service.enviarALiquidar(req.params.id, req.usuario.nombre || null)
+  return ok(res, filtrarFinanzas(viaje, req.usuario.rol), 'Viaje cerrado y enviado a liquidar')
 }
 
 const listarPendientesLiquidacion = async (req, res) => {
@@ -163,6 +168,7 @@ module.exports = {
   actualizarParada,
   marcarLlegadaParada,
   cerrar,
+  enviarALiquidar,
   listarPendientesLiquidacion,
   recargarViaticos,
   confirmarDocumentacion,

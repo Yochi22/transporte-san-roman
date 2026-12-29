@@ -69,6 +69,7 @@ const viajeChoferSelect = {
   retornoInicioAt: true,
   retornoDestino: true,
   retornoFinAt: true,
+  cerradoAt: true,
 }
 
 // El chofer solo debe ver la etapa actual (y las ya completadas). Las etapas

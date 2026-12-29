@@ -17,6 +17,7 @@ import { CLASIFICACION_STYLES, UBICACIONES_DISPONIBLE, formatDate, formatStatus,
 import { Banner, Field, StatusDot } from './components/Ui.jsx'
 import {
   AlertTriangle,
+  Clock3,
   Archive,
   Banknote,
   Bell,
@@ -385,7 +386,7 @@ export default function App({ usuario, onSesionCerrada }) {
               </button>
               <div className="min-w-0 flex-1">
                 <h1 className="truncate text-base font-semibold">{pageTitle(effectiveTab)}</h1>
-                <p className="hidden text-xs text-neutral-500 sm:block">{data.activos.length} viajes en curso · {data.pendientesLiquidacion.length} por liquidar</p>
+                <p className="hidden text-xs text-neutral-500 sm:block">{data.activos.length} viajes en curso · {data.porCerrar.length} por cerrar · {data.pendientesLiquidacion.length} por liquidar</p>
               </div>
               <div className="relative hidden w-full max-w-sm md:block">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" size={16} />
@@ -430,7 +431,7 @@ export default function App({ usuario, onSesionCerrada }) {
               <MapaFlota unidades={unidadesParaMapa(data)} />
             )}
             {effectiveTab === 'viajes' && (
-              <ViajesView data={data} empresas={empresas} camiones={data.camionesActivosTodos} onSelect={setSelectedViaje} />
+              <ViajesView data={data} empresas={empresas} camiones={data.camionesActivosTodos} onSelect={setSelectedViaje} onDone={() => fetchData()} />
             )}
             {effectiveTab === 'archivo' && (
               <ArchivoView empresas={empresas} camiones={data.camionesActivosTodos} onSelect={setSelectedViaje} />
@@ -442,7 +443,7 @@ export default function App({ usuario, onSesionCerrada }) {
               <RetornablesView retornables={data.retornables} viajes={viajes} choferes={choferes} camiones={camiones} onDone={() => fetchData({ refreshSelected: true })} />
             )}
             {effectiveTab === 'despacho' && (
-              <DespachoView choferes={data.choferesOperativos} camiones={data.camionesActivosTodos} empresas={empresas.filter((empresa) => empresa.activo)} viajesPendientes={data.pendientesLiquidacion} onDone={() => fetchData()} />
+              <DespachoView choferes={data.choferesOperativos} camiones={data.camionesActivosTodos} empresas={empresas.filter((empresa) => empresa.activo)} viajesPendientes={data.terminadosSinLiquidar} onDone={() => fetchData()} />
             )}
             {effectiveTab === 'empresas' && (
               <EmpresasView empresas={empresas} isAdmin={isAdmin} onDone={() => fetchData()} />
@@ -552,8 +553,9 @@ function Monitor({
           <span className="shrink-0 font-medium underline">Ver</span>
         </button>
       )}
-      <section className="grid gap-3 sm:grid-cols-3">
+      <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Metric title="Viajes en curso" value={data.activos.length} icon={Route} />
+        <Metric title="Por cerrar" value={data.porCerrar.length} icon={Clock3} tone="amber" />
         <Metric title="Por liquidar" value={data.pendientesLiquidacion.length} icon={Wallet} tone="blue" />
         <Metric
           title="En taller"
@@ -753,7 +755,7 @@ function WhatsAppStatusCard({ status, onOpenQr, onReset, onRefresh }) {
   )
 }
 
-function ViajesView({ data, empresas, camiones, onSelect }) {
+function ViajesView({ data, empresas, camiones, onSelect, onDone }) {
   const [empresaId, setEmpresaId] = useState('')
   const [camionId, setCamionId] = useState('')
   const activos = data.activos.filter((viaje) => matchesCompanyFilter(viaje, empresaId) && matchesUnitFilter(viaje, camionId))
@@ -826,7 +828,12 @@ function ViajesView({ data, empresas, camiones, onSelect }) {
           </button>
         )}
       />
-      <PendientesLiquidacion key={'pendientes-' + empresaId + camionId} empresaId={empresaId} camionId={camionId} onSelect={onSelect} />
+      <PorCerrarList
+        viajes={data.porCerrar.filter((viaje) => matchesCompanyFilter(viaje, empresaId) && matchesUnitFilter(viaje, camionId))}
+        onSelect={onSelect}
+        onDone={onDone}
+      />
+      <PendientesLiquidacion key={'pendientes-' + empresaId + camionId + '-' + data.pendientesLiquidacion.length} empresaId={empresaId} camionId={camionId} onSelect={onSelect} />
     </div>
   )
 }
@@ -991,6 +998,78 @@ function ReportesTableView({ reportes, onSelectViaje }) {
 
       <Pagination page={page} total={reportesFiltrados.length} pageSize={pageSize} onChange={setPage} />
     </div>
+  )
+}
+
+// Envia a liquidar un viaje terminado que el chofer no cerro. Si seguia
+// retornando, el retorno se da por llegado a la sede elegida.
+async function enviarViajeALiquidar(viaje) {
+  const retornando = estaRetornando(viaje)
+  const result = await confirmAction(
+    'Cerrar y enviar a liquidar',
+    retornando
+      ? `El chofer sigue retornando${viaje.retornoDestino ? ` a ${viaje.retornoDestino}` : ''}. Se dara por llegado y el viaje pasara a por liquidar.`
+      : 'El chofer no marco disponible. El viaje pasara a por liquidar. Puedes liquidarlo aunque falte la foto de gastos.',
+    'Enviar a liquidar'
+  )
+  if (!result.isConfirmed) return false
+  try {
+    await api.post(`/viajes/${viaje.id}/enviar-a-liquidar`, {})
+    await notifySuccess('Enviado a liquidar')
+    return true
+  } catch (err) {
+    await notifyError(err.response?.data?.mensaje || 'No se pudo cerrar el viaje.')
+    return false
+  }
+}
+
+function PorCerrarList({ viajes, onSelect, onDone }) {
+  const [page, setPage] = useState(1)
+  const [enviando, setEnviando] = useState('')
+  const pageSize = 10
+  useClampPage(page, viajes.length, pageSize, setPage)
+  const ordenados = [...viajes].sort((a, b) => new Date(a.fechaCierre || 0) - new Date(b.fechaCierre || 0))
+  const visibles = paginate(ordenados, page, pageSize)
+
+  const enviar = async (viaje) => {
+    setEnviando(viaje.id)
+    const ok = await enviarViajeALiquidar(viaje)
+    setEnviando('')
+    if (ok) onDone?.()
+  }
+
+  return (
+    <section className="space-y-3">
+      <SectionTitle title="Por cerrar" subtitle={`${viajes.length} registros · terminaron la ruta y el chofer aun no marca disponible`} />
+      <div className="overflow-hidden rounded-md border border-neutral-200 bg-white">
+        {visibles.map((viaje) => (
+          <div key={viaje.id} className="grid w-full gap-2 border-b border-neutral-100 px-4 py-3 last:border-b-0 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-center">
+            <button type="button" onClick={() => onSelect(viaje)} className="min-w-0 text-left hover:underline">
+              <p className="truncate text-sm font-medium">{viaje.codigo}</p>
+              <p className="truncate text-xs text-neutral-500">{companyName(viaje)} - {formatRoute(viaje)}</p>
+            </button>
+            <div className="min-w-0">
+              <p className="truncate text-sm font-medium">{viaje.chofer?.nombre || 'Sin chofer'}</p>
+              <p className="truncate text-xs text-neutral-500">{formatTripUnits(viaje)}</p>
+            </div>
+            <div className="min-w-0">
+              <p className={`truncate text-sm font-medium ${estaRetornando(viaje) ? 'text-sky-700' : ''}`}>
+                {estaRetornando(viaje) ? `Retornando${viaje.retornoDestino ? ` a ${viaje.retornoDestino}` : ''}` : 'Sin marcar disponible'}
+              </p>
+              <p className="truncate text-xs text-neutral-500">
+                Termino {formatDate(viaje.fechaCierre)} · {viaje.relacionGastosSubidaAt ? 'con foto' : 'sin foto'}
+              </p>
+            </div>
+            <button type="button" onClick={() => enviar(viaje)} disabled={Boolean(enviando)} className="btn-secondary justify-self-start whitespace-nowrap">
+              <Wallet size={16} />
+              {enviando === viaje.id ? 'Enviando...' : 'Cerrar y enviar a liquidar'}
+            </button>
+          </div>
+        ))}
+        {viajes.length === 0 && <Empty text="Sin viajes por cerrar." />}
+      </div>
+      <Pagination page={page} total={viajes.length} pageSize={pageSize} onChange={setPage} />
+    </section>
   )
 }
 
@@ -4134,7 +4213,7 @@ function ViajeDrawer({ viaje, isAdmin, empresas, onClose, onDone }) {
     }
     const result = await confirmAction(
       'Completar tramo logistico',
-      'El chofer y las unidades quedaran disponibles en la ultima descarga. El viaje seguira abierto para liquidacion o nuevo tramo.',
+      'Se completan las paradas pendientes y el viaje pasa a por liquidar. El chofer y las unidades quedaran disponibles en la ultima descarga.',
       'Completar tramo'
     )
     if (!result.isConfirmed) return
@@ -4258,6 +4337,19 @@ function ViajeDrawer({ viaje, isAdmin, empresas, onClose, onDone }) {
                 <p className="font-medium">{textoRetorno(viaje)}</p>
                 {viaje.retornoFinAt && <p className="text-xs">Salio de regreso: {formatDate(viaje.retornoInicioAt)}</p>}
               </div>
+            </div>
+          )}
+
+          {viaje.cerradoAt && viaje.estadoFinanciero !== 'LIQUIDADO' && (
+            <div className="flex items-start gap-2 rounded-md border border-neutral-200 bg-neutral-50 px-3 py-2 text-[13px] text-neutral-700">
+              <Wallet size={16} className="mt-0.5 shrink-0" />
+              <p>Por liquidar. {textoCierreViaje(viaje)}</p>
+            </div>
+          )}
+          {isPendingClosure(viaje) && (
+            <div className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-800">
+              <Clock3 size={16} className="mt-0.5 shrink-0" />
+              <p>Por cerrar: termino la ruta, pero el chofer aun no marca disponible. Si ya no lo hara, usa "Cerrar y enviar a liquidar".</p>
             </div>
           )}
 
@@ -4461,6 +4553,21 @@ function ViajeDrawer({ viaje, isAdmin, empresas, onClose, onDone }) {
               <button onClick={() => cerrar(true)} disabled={Boolean(saving)} className="btn-secondary">
                 <FileCheck size={16} />
                 Completar tramo
+              </button>
+            )}
+            {isPendingClosure(viaje) && (
+              <button
+                onClick={async () => {
+                  setSaving('enviar')
+                  const ok = await enviarViajeALiquidar(viaje)
+                  setSaving('')
+                  if (ok) { onDone(); onClose() }
+                }}
+                disabled={Boolean(saving)}
+                className="btn-secondary"
+              >
+                <Wallet size={16} />
+                Cerrar y enviar a liquidar
               </button>
             )}
             {isAdmin && viaje.estadoFinanciero !== 'LIQUIDADO' && (
@@ -5121,6 +5228,7 @@ function textoRetorno(viaje) {
   if (!viaje?.retornoInicioAt) return ''
   if (!viaje.retornoFinAt) return `Retornando${viaje.retornoDestino ? ` a ${viaje.retornoDestino}` : ''} desde ${formatDate(viaje.retornoInicioAt)}`
   if (viaje.retornoCierre === 'NUEVO_VIAJE') return `Retorno cerrado por un viaje nuevo (${formatDate(viaje.retornoFinAt)})`
+  if (viaje.retornoCierre === 'OFICINA') return `Retorno cerrado por la oficina${viaje.retornoDestino ? ` (dado por llegado a ${viaje.retornoDestino})` : ''} el ${formatDate(viaje.retornoFinAt)}`
   if (viaje.retornoDestino && !UBICACIONES_DISPONIBLE.includes(viaje.retornoDestino)) {
     return `Al final no retorno: quedo disponible en ${viaje.retornoDestino} (${formatDate(viaje.retornoFinAt)})`
   }
@@ -5137,8 +5245,30 @@ function isOperationallyActive(viaje) {
   return viaje.estadoLogistico === 'EN_CURSO' && hasPendingLogistics(viaje)
 }
 
+// Paradas completas y sin liquidar: puede continuarse con un tramo nuevo.
+function isTerminatedUnsettled(viaje) {
+  return viaje.estadoFinanciero === 'PENDIENTE' && (viaje.paradas || []).length > 0 && !hasPendingLogistics(viaje) && viaje.estadoLogistico !== 'CANCELADO'
+}
+
+// Listo para liquidar: el chofer lo cerro (disponible), le agendaron otro
+// viaje o la oficina lo cerro (cerradoAt).
 function isPendingSettlement(viaje) {
-  return viaje.estadoFinanciero === 'PENDIENTE' && !hasPendingLogistics(viaje) && viaje.estadoLogistico !== 'CANCELADO'
+  return isTerminatedUnsettled(viaje) && Boolean(viaje.cerradoAt)
+}
+
+// "Por cerrar": termino las paradas pero el chofer aun no lo cierra
+// (retornando o sin marcar disponible).
+function isPendingClosure(viaje) {
+  return isTerminatedUnsettled(viaje) && !viaje.cerradoAt
+}
+
+function textoCierreViaje(viaje) {
+  if (!viaje?.cerradoAt) return ''
+  const cuando = formatDate(viaje.cerradoAt)
+  if (viaje.cerradoMotivo === 'DISPONIBLE') return `Cerrado por el chofer al quedar disponible (${cuando})`
+  if (viaje.cerradoMotivo === 'NUEVO_VIAJE') return `Cerrado al agendarle otro viaje al chofer (${cuando})`
+  if (viaje.cerradoMotivo === 'OFICINA') return `Cerrado por la oficina${viaje.cerradoPorNombre ? ` (${viaje.cerradoPorNombre})` : ''} el ${cuando}`
+  return `Cerrado el ${cuando}`
 }
 
 function canCancelTrip(viaje) {
@@ -5218,7 +5348,9 @@ function buildOperationalData({ viajes, choferes, camiones, retornables = [], qu
 
   const activos = filteredViajes.filter(isOperationallyActive)
   const pendientesLiquidacion = filteredViajes.filter(isPendingSettlement)
-  const completados = filteredViajes.filter((viaje) => ['COMPLETADO', 'CANCELADO'].includes(viaje.estadoLogistico) || isPendingSettlement(viaje))
+  const porCerrar = filteredViajes.filter(isPendingClosure)
+  const terminadosSinLiquidar = filteredViajes.filter(isTerminatedUnsettled)
+  const completados = filteredViajes.filter((viaje) => ['COMPLETADO', 'CANCELADO'].includes(viaje.estadoLogistico) || isTerminatedUnsettled(viaje))
   const liquidados = filteredViajes.filter((viaje) => viaje.estadoFinanciero === 'LIQUIDADO')
   const esperando = activos.filter((viaje) => viaje.reportes?.some((reporte) => reporte.tipoReporte === 'ESPERANDO_INSTRUCCIONES'))
   const activosGlobales = viajes.filter(isOperationallyActive)
@@ -5283,6 +5415,8 @@ function buildOperationalData({ viajes, choferes, camiones, retornables = [], qu
     activos,
     retornando,
     pendientesLiquidacion,
+    porCerrar,
+    terminadosSinLiquidar,
     completados,
     liquidados,
     esperando,

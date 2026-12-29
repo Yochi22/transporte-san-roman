@@ -148,7 +148,7 @@ export default function ViajeChofer({ viaje, bloqueado, yaDisponible, onReporte,
   // Viaje ya cerrado para el chofer: marco disponible, su retorno se cerro
   // (llego o le agendaron otro viaje) o ya va en otro viaje. No se le ofrece
   // retorno ni disponible: "Disponible" terminaria tambien el viaje en curso.
-  const cerrado = !retornando && (yaDisponible || Boolean(viaje.retornoFinAt) || otroViajeEnCurso)
+  const cerrado = !retornando && (yaDisponible || Boolean(viaje.cerradoAt || viaje.retornoFinAt) || otroViajeEnCurso)
   // La pernocta la decide el chofer en el camino: esta pernoctando si su ultimo
   // reporte de pernocta no fue seguido por una salida (EN_RUTA) ni otro avance.
   const ultimoReporte = (viaje.reportes || []).find((reporte) => reporte.tipoReporte !== 'OTRO' && reporte.tipoReporte !== 'NOVEDAD')

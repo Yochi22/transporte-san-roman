@@ -1,5 +1,5 @@
 const prisma = require('../../config/database')
-const { ocupaRecursosWhere, deUnidadWhere, cerrarRetornos } = require('../../utils/retorno')
+const { ocupaRecursosWhere, deUnidadWhere, cerrarRetornos, porLiquidarWhere, SIN_CIERRE, cerrarViajesTerminados } = require('../../utils/retorno')
 const { generarCodigoViaje } = require('../../utils/generarCodigo')
 const { choferPanelSelect, camionPanelSelect, reportePanelSelect } = require('../../utils/prismaSelects')
 const { construirRangoPeriodo } = require('../../utils/rangoFechas')
@@ -323,8 +323,10 @@ const crear = async (datos, creadoPorId) => {
 
   await prisma.camion.updateMany({ where: { id: { in: unidadIds } }, data: { estado: 'EN_RUTA' } })
   await prisma.chofer.update({ where: { id: choferId }, data: { estado: 'EN_RUTA' } })
-  // Si el chofer o alguna unidad venia retornando, ese retorno termina aqui.
+  // Si el chofer o alguna unidad venia retornando, ese retorno termina aqui,
+  // y sus viajes ya terminados quedan listos para liquidar.
   await cerrarRetornos(prisma, { choferId, unidadIds, motivo: 'NUEVO_VIAJE' })
+  await cerrarViajesTerminados(prisma, { choferId, unidadIds, excluirIds: [viaje.id], motivo: 'NUEVO_VIAJE' })
 
   return obtener(viaje.id)
 }
@@ -363,12 +365,15 @@ const agregarTramo = async (id, datos) => {
         viaticosDepositados: { increment: viaticosDepositados },
         estadoLogistico: 'EN_CURSO',
         estadoFinanciero: 'PENDIENTE',
-        fechaCierre: null
+        fechaCierre: null,
+        // El viaje vuelve a tener trabajo: deja de estar listo para liquidar.
+        ...SIN_CIERRE
       }
     })
     await tx.camion.updateMany({ where: { id: { in: tripUnitIds(viaje) } }, data: { estado: 'EN_RUTA' } })
     await tx.chofer.update({ where: { id: viaje.choferId }, data: { estado: 'EN_RUTA' } })
     await cerrarRetornos(tx, { choferId: viaje.choferId, unidadIds: tripUnitIds(viaje), motivo: 'NUEVO_VIAJE' })
+    await cerrarViajesTerminados(tx, { choferId: viaje.choferId, unidadIds: tripUnitIds(viaje), excluirIds: [id], motivo: 'NUEVO_VIAJE' })
   })
 
   const actualizado = await obtener(id)
@@ -431,7 +436,7 @@ const actualizarParada = async (viajeId, paradaId, estado) => {
     const tienePendientes = viaje.paradas.some((item) => item.estado !== 'COMPLETADA')
 
     if (tienePendientes) {
-      await tx.viaje.update({ where: { id: viajeId }, data: { estadoLogistico: 'EN_CURSO', fechaCierre: null } })
+      await tx.viaje.update({ where: { id: viajeId }, data: { estadoLogistico: 'EN_CURSO', fechaCierre: null, ...SIN_CIERRE } })
       await tx.camion.updateMany({ where: { id: { in: unidadIds }, estado: { not: 'EN_TALLER' } }, data: { estado: 'EN_RUTA' } })
       await tx.chofer.update({ where: { id: viaje.choferId }, data: { estado: 'EN_RUTA' } })
       await cerrarRetornos(tx, { viajeIds: [viajeId], motivo: 'NUEVO_VIAJE' })
@@ -535,7 +540,8 @@ const actualizarRuta = async (viajeId, paradasInput) => {
       where: { id: viajeId },
       data: {
         estadoLogistico: 'EN_CURSO',
-        fechaCierre: tienePendientes ? null : viaje.fechaCierre
+        fechaCierre: tienePendientes ? null : viaje.fechaCierre,
+        ...(tienePendientes ? SIN_CIERRE : {})
       }
     })
 
@@ -618,7 +624,7 @@ const confirmarDocumentacion = async (id) => {
 const listarPendientesLiquidacion = async (filtros = {}) => {
   const page = Math.max(1, Number(filtros.page) || 1)
   const pageSize = Math.min(50, Math.max(1, Number(filtros.pageSize) || 10))
-  const where = { ...estaPendienteDeLiquidacionWhere }
+  const where = { ...porLiquidarWhere }
   aplicarFiltroEmpresa(where, filtros.empresaId)
   const filtroCamion = condicionFiltroCamion(filtros.camionId)
   if (filtroCamion) where.OR = filtroCamion.OR
@@ -638,7 +644,7 @@ const listarPendientesLiquidacion = async (filtros = {}) => {
 }
 
 
-const cerrar = async (id, soloLogistica = false, numeroGuia = null) => {
+const cerrar = async (id, soloLogistica = false, numeroGuia = null, usuarioNombre = null) => {
   if (numeroGuia !== null && (typeof numeroGuia !== 'string' || numeroGuia.trim().length > 100)) {
     throw { status: 400, message: 'Numero de guia invalido' }
   }
@@ -680,13 +686,48 @@ const cerrar = async (id, soloLogistica = false, numeroGuia = null) => {
         viaticosGastados: totalGastado,
         estadoFinanciero: soloLogistica ? 'PENDIENTE' : 'LIQUIDADO',
         fechaLiquidacion: soloLogistica ? null : new Date(),
-        fechaCierre: new Date()
+        fechaCierre: new Date(),
+        // Cerrar la logistica desde la oficina o liquidar deja el viaje cerrado.
+        ...(viaje.cerradoAt ? {} : { cerradoAt: new Date(), cerradoMotivo: soloLogistica ? 'OFICINA' : 'LIQUIDADO', cerradoPorNombre: usuarioNombre })
       }
     })
 
     await recalcularEstadoRecursos(tx, viaje.choferId, tripUnitIds(viaje), ultimaUbicacion)
     return actualizado
   })
+}
+
+// "Cerrar y enviar a liquidar": para un viaje terminado que el chofer no
+// cerro (no marco disponible ni llego del retorno). Si seguia retornando, el
+// retorno se da por llegado a la sede elegida.
+const enviarALiquidar = async (id, usuarioNombre = null) => {
+  const viaje = await prisma.viaje.findUniqueOrThrow({
+    where: { id },
+    include: { unidades: true, paradas: { select: { estado: true } } }
+  })
+  if (viaje.estadoLogistico === 'CANCELADO') throw { status: 409, message: 'El viaje esta cancelado' }
+  if (viaje.estadoFinanciero === 'LIQUIDADO') throw { status: 409, message: 'El viaje ya fue liquidado' }
+  if (viaje.paradas.length === 0 || viaje.paradas.some((parada) => parada.estado !== 'COMPLETADA')) {
+    throw { status: 409, message: 'El viaje tiene paradas pendientes: primero completa la logistica' }
+  }
+  if (viaje.cerradoAt) throw { status: 409, message: 'El viaje ya esta cerrado y pendiente de liquidar' }
+
+  const retornoAbierto = Boolean(viaje.retornoInicioAt && !viaje.retornoFinAt)
+  const fecha = new Date()
+  await prisma.$transaction(async (tx) => {
+    if (retornoAbierto) {
+      await cerrarRetornos(tx, { viajeIds: [id], motivo: 'OFICINA', fecha, ubicacion: viaje.retornoDestino })
+    }
+    await tx.viaje.update({
+      where: { id },
+      data: { cerradoAt: fecha, cerradoMotivo: 'OFICINA', cerradoPorNombre: usuarioNombre }
+    })
+    if (retornoAbierto) {
+      // "Retornando a TSR1" pasa a "TSR1" si ya no le queda otro trabajo.
+      await recalcularEstadoRecursos(tx, viaje.choferId, tripUnitIds(viaje), viaje.retornoDestino || null)
+    }
+  })
+  return obtener(id)
 }
 
 const recalcularEstadoRecursos = async (tx, choferId, camionIds, ubicacion = null) => {
@@ -750,6 +791,7 @@ module.exports = {
   recargarViaticos,
   confirmarDocumentacion,
   listarPendientesLiquidacion,
+  enviarALiquidar,
   agregarTramo,
   actualizarRuta,
   cancelar,

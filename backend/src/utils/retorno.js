@@ -47,4 +47,36 @@ const cerrarRetornos = async (tx, { choferId = null, unidadIds = [], viajeIds = 
   return abiertos.length
 }
 
-module.exports = { retornoAbiertoWhere, ocupaRecursosWhere, deUnidadWhere, cerrarRetornos }
+// Viaje terminado y listo para liquidar (ver Viaje.cerradoAt). "Por cerrar":
+// paradas completas, sin liquidar y sin cerradoAt.
+const terminadoWhere = { estadoLogistico: { not: 'CANCELADO' }, paradas: { every: { estado: 'COMPLETADA' } } }
+const porLiquidarWhere = { ...terminadoWhere, estadoFinanciero: 'PENDIENTE', cerradoAt: { not: null } }
+const porCerrarWhere = { ...terminadoWhere, estadoFinanciero: 'PENDIENTE', cerradoAt: null }
+const SIN_CIERRE = { cerradoAt: null, cerradoMotivo: null, cerradoPorNombre: null }
+
+// Marca como cerrados los viajes ya terminados del chofer y/o de las unidades
+// (o los indicados), salvo los que siguen retornando. motivo: DISPONIBLE,
+// NUEVO_VIAJE, OFICINA o LIQUIDADO.
+const cerrarViajesTerminados = async (tx, { choferId = null, unidadIds = [], viajeIds = [], excluirIds = [], motivo, fecha = new Date(), porNombre = null }) => {
+  const condiciones = []
+  if (choferId) condiciones.push({ choferId })
+  if (unidadIds.length > 0) {
+    condiciones.push({ camionId: { in: unidadIds } }, { unidades: { some: { camionId: { in: unidadIds } } } })
+  }
+  if (viajeIds.length > 0) condiciones.push({ id: { in: viajeIds } })
+  if (condiciones.length === 0) return 0
+  const resultado = await tx.viaje.updateMany({
+    where: {
+      AND: [
+        porCerrarWhere,
+        { OR: condiciones },
+        { NOT: retornoAbiertoWhere },
+        ...(excluirIds.length > 0 ? [{ id: { notIn: excluirIds } }] : []),
+      ],
+    },
+    data: { cerradoAt: fecha, cerradoMotivo: motivo, cerradoPorNombre: porNombre },
+  })
+  return resultado.count
+}
+
+module.exports = { retornoAbiertoWhere, ocupaRecursosWhere, deUnidadWhere, cerrarRetornos, terminadoWhere, porLiquidarWhere, porCerrarWhere, SIN_CIERRE, cerrarViajesTerminados }

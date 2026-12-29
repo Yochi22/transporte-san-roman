@@ -57,7 +57,6 @@ export default function ChoferApp({ usuario, onSesionCerrada }) {
   const [progresoFoto, setProgresoFoto] = useState(null)
   const cancelarFotoRef = useRef(null)
   const [filtroViajes, setFiltroViajes] = useState('EN_CURSO')
-  const [cargadoAt, setCargadoAt] = useState(0)
 
   const actualizarCola = useCallback((siguiente) => {
     guardarCola(choferId, siguiente)
@@ -139,7 +138,6 @@ export default function ChoferApp({ usuario, onSesionCerrada }) {
         setError(viajeResponse.reason?.response?.data?.mensaje || 'No se pudo cargar tu viaje.')
       }
     } finally {
-      setCargadoAt(Date.now())
       setLoading(false)
     }
   }, [cache, choferId, enviarPendientes, onSesionCerrada])
@@ -364,15 +362,13 @@ export default function ChoferApp({ usuario, onSesionCerrada }) {
       .finally(() => { clearTimeout(quieta) })
   })
 
-  // "Regresamos / Disponible" (LIBRE) cierra todos los viajes del chofer a la
-  // vez, pero el reporte queda en uno solo: se toma el mas reciente de todos.
-  const ultimoLibreAt = Math.max(0, ...data.viajes.flatMap((viaje) => (viaje.reportes || [])
-    .filter((reporte) => reporte.tipoReporte === 'LIBRE')
-    .map((reporte) => new Date(reporte.createdAt).getTime())))
+  const tieneOtroViajeEnCurso = (viaje) => data.viajes.some((otro) => otro.id !== viaje.id && (otro.paradas || []).some((parada) => parada.estado !== 'COMPLETADA'))
+  const fotoPendienteDe = (viaje) => !viaje.relacionGastosSubidaAt && !fotosEnviadas[viaje.id] && viaje.estadoFinanciero !== 'LIQUIDADO'
   const viajesPorGrupo = { EN_CURSO: [], POR_LIQUIDAR: [] }
   data.viajes.forEach((viaje) => {
-    viajesPorGrupo[grupoViajeChofer(viaje, { controlesAbiertos: combustible.controlesAbiertos, ultimoLibreAt, ahora: cargadoAt })].push(viaje)
+    viajesPorGrupo[grupoViajeChofer(viaje, { controlesAbiertos: combustible.controlesAbiertos, otroViajeEnCurso: tieneOtroViajeEnCurso(viaje) })].push(viaje)
   })
+  const fotosPorEnviar = viajesPorGrupo.POR_LIQUIDAR.filter(fotoPendienteDe).length
   const viajesVisibles = viajesPorGrupo[filtroViajes]
 
   const viajeDisponible = disponibleAbierto ? data.viajes.find((viaje) => viaje.id === disponibleAbierto) : null
@@ -481,9 +477,14 @@ export default function ChoferApp({ usuario, onSesionCerrada }) {
                   key={valor}
                   type="button"
                   onClick={() => setFiltroViajes(valor)}
-                  className={`h-11 rounded-lg font-tsr text-[15px] ${filtroViajes === valor ? 'bg-tsr-navy font-bold text-white' : 'font-semibold text-stone-600'}`}
+                  className={`min-h-11 rounded-lg py-1 font-tsr text-[15px] ${filtroViajes === valor ? (valor === 'POR_LIQUIDAR' && fotosPorEnviar > 0 ? 'bg-tsr-red font-bold text-white' : 'bg-tsr-navy font-bold text-white') : 'font-semibold text-stone-600'}`}
                 >
                   {etiqueta} · {viajesPorGrupo[valor].length}
+                  {valor === 'POR_LIQUIDAR' && fotosPorEnviar > 0 && (
+                    <span className={`mt-0.5 block text-[12px] font-bold leading-none ${filtroViajes === valor ? 'text-white' : 'text-tsr-red'}`}>
+                      {fotosPorEnviar === 1 ? '1 foto pendiente' : `${fotosPorEnviar} fotos pendientes`}
+                    </span>
+                  )}
                 </button>
               ))}
             </div>
@@ -509,9 +510,9 @@ export default function ChoferApp({ usuario, onSesionCerrada }) {
               yaDisponible={viaje.reportes?.[0]?.tipoReporte === 'LIBRE'}
               onReporte={(payload) => enviarReporte(viaje.id, payload)}
               onDisponible={(ciudad = null) => { setCiudadDisponible(ciudad); setDisponibleAbierto(viaje.id) }}
-              fotoPendiente={!viaje.relacionGastosSubidaAt && !fotosEnviadas[viaje.id] && viaje.estadoFinanciero !== 'LIQUIDADO'}
+              fotoPendiente={fotoPendienteDe(viaje)}
               onSubirFoto={() => setSoloFotoAbierta(viaje.id)}
-              otroViajeEnCurso={data.viajes.some((otro) => otro.id !== viaje.id && (otro.paradas || []).some((parada) => parada.estado !== 'COMPLETADA'))}
+              otroViajeEnCurso={tieneOtroViajeEnCurso(viaje)}
             >
               <div className="px-4 pb-4 empty:hidden">
                 <ChoferCombustibleSection
@@ -550,35 +551,23 @@ export default function ChoferApp({ usuario, onSesionCerrada }) {
   )
 }
 
-// Un viaje terminado (todas las paradas completas) sigue "En curso" mientras
-// el chofer tenga algo pendiente en el: marcar "Regresamos / Disponible" con
-// la foto de relacion de gastos, o cerrar un control de combustible abierto.
-// Para no arrastrar viajes viejos sin esa marca (anteriores a la foto, o cuyo
-// reporte LIBRE ya se depuro), esa espera dura como maximo 3 dias desde que
-// se completo la ultima parada; despues pasa a "Por liquidar", donde las
-// mismas acciones siguen disponibles.
-const DIAS_ESPERA_CIERRE_CHOFER = 3
-
-function grupoViajeChofer(viaje, { controlesAbiertos = [], ultimoLibreAt = 0, ahora = 0 } = {}) {
+// "En curso" es lo que el chofer esta haciendo; "Por liquidar", los viajes
+// ya cerrados. Un viaje terminado (paradas completas) queda cerrado cuando el
+// chofer marco disponible, la oficina lo cerro o le agendo otro viaje
+// (cerradoAt), su retorno ya termino, o ya esta en otro viaje. Mientras no
+// este cerrado, o tenga un control de combustible abierto, sigue en curso.
+function grupoViajeChofer(viaje, { controlesAbiertos = [], otroViajeEnCurso = false } = {}) {
   // Mientras retorna a la base el viaje sigue en curso: el chofer aun va en la via.
   if (viaje.retornoInicioAt && !viaje.retornoFinAt) return 'EN_CURSO'
   const paradas = viaje.paradas || []
   const todasCompletas = paradas.length > 0 && paradas.every((parada) => parada.estado === 'COMPLETADA')
   if (!todasCompletas) return 'EN_CURSO'
 
-  const unidadIds = new Set([viaje.camion?.id, ...(viaje.unidades || []).map((unidad) => unidad.camion?.id)].filter(Boolean))
-  const tieneControlAbierto = controlesAbiertos.some((control) => (
-    control.viaje ? control.viaje.id === viaje.id : unidadIds.has(control.camion?.id)
-  ))
+  const tieneControlAbierto = controlesAbiertos.some((control) => control.viaje?.id === viaje.id)
   if (tieneControlAbierto) return 'EN_CURSO'
 
-  const terminadoAt = Math.max(0, ...paradas.map((parada) => new Date(parada.completadaAt || 0).getTime()))
-  // LIBRE completa las paradas un instante despues de guardar el reporte: margen de un minuto.
-  const marcoDisponible = Boolean(viaje.relacionGastosSubidaAt) || (ultimoLibreAt > 0 && terminadoAt <= ultimoLibreAt + 60 * 1000)
-  if (marcoDisponible) return 'POR_LIQUIDAR'
-
-  const reciente = terminadoAt > 0 && ahora - terminadoAt < DIAS_ESPERA_CIERRE_CHOFER * 24 * 60 * 60 * 1000
-  return reciente ? 'EN_CURSO' : 'POR_LIQUIDAR'
+  const cerrado = Boolean(viaje.cerradoAt || viaje.retornoFinAt || viaje.relacionGastosSubidaAt) || otroViajeEnCurso
+  return cerrado ? 'POR_LIQUIDAR' : 'EN_CURSO'
 }
 
 function ChoferCombustibleSection({ unidadesDisponibles, controlesAbiertos, onDone }) {

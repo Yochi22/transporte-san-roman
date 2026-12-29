@@ -1,6 +1,6 @@
 const prisma = require('../../config/database')
 
-const { retornoAbiertoWhere, ocupaRecursosWhere, deUnidadWhere, cerrarRetornos } = require('../../utils/retorno')
+const { retornoAbiertoWhere, ocupaRecursosWhere, deUnidadWhere, cerrarRetornos, cerrarViajesTerminados } = require('../../utils/retorno')
 
 /**
  * Aplica un reporte operativo de un chofer (WhatsApp o app) de forma identica:
@@ -141,6 +141,8 @@ const aplicarReporteChofer = async ({
         data: { estadoLogistico: 'EN_CURSO', fechaCierre: fecha },
       })
       viajesCompletados = ids
+      // "Disponible" deja listos para liquidar todos sus viajes terminados.
+      await cerrarViajesTerminados(tx, { choferId: chofer.id, motivo: 'DISPONIBLE', fecha })
     }
 
     const viajesActualizados = await tx.viaje.findMany({

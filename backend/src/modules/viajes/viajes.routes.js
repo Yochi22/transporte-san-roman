@@ -18,5 +18,6 @@ router.patch('/:id/paradas/:paradaId/llegada', ctrl.marcarLlegadaParada)
 router.patch('/:id/recarga', soloAdmin, ctrl.recargarViaticos)
 router.patch('/:id/confirmar-documentacion', soloAdmin, ctrl.confirmarDocumentacion)
 router.post('/:id/cerrar', ctrl.cerrar)
+router.post('/:id/enviar-a-liquidar', ctrl.enviarALiquidar)
 
 module.exports = router

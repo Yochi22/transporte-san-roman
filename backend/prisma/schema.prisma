@@ -355,6 +355,15 @@ model Viaje {
   retornoFinAt    DateTime? @map("retorno_fin_at")
   retornoCierre   String?   @map("retorno_cierre")
 
+  // Cierre del viaje para liquidar. fechaCierre marca cuando se completaron
+  // las paradas; cerradoAt marca cuando el viaje queda listo para liquidar:
+  // el chofer marco disponible (DISPONIBLE), le agendaron otro viaje
+  // (NUEVO_VIAJE), la oficina lo cerro (OFICINA) o se liquido (LIQUIDADO).
+  // Con las paradas completas y sin cerradoAt, el viaje esta "por cerrar".
+  cerradoAt        DateTime? @map("cerrado_at")
+  cerradoMotivo    String?   @map("cerrado_motivo")
+  cerradoPorNombre String?   @map("cerrado_por_nombre")
+
   empresa   Empresa?        @relation(fields: [empresaId], references: [id], onDelete: SetNull)
   camion    Camion          @relation(fields: [camionId], references: [id])
   chofer    Chofer          @relation(fields: [choferId], references: [id])
