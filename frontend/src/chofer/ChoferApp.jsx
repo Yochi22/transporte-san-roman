@@ -9,7 +9,7 @@ import PantallaDisponible from './PantallaDisponible.jsx'
 import { api } from '../lib/api'
 import { confirmAction, notifyError, notifySuccess, notifyWarning } from '../lib/alerts'
 import { esErrorDeRed } from '../lib/almacenLocal'
-import { aplicarPendiente, borrarDatosChofer, crearPendiente, guardarCacheViaje, guardarCola, leerCacheViaje, leerCola } from './sinConexion'
+import { aplicarPendiente, borrarDatosChofer, borrarFotoLocal, crearPendiente, guardarCacheViaje, guardarCola, guardarFotoLocal, leerCacheViaje, leerCola, leerFotosLocales } from './sinConexion'
 import { comprimirImagen } from '../lib/imagenes'
 import { CLASIFICACION_STYLES, formatDate, formatStatus, labelReporte } from '../lib/formato'
 import { Banner } from '../components/Ui.jsx'
@@ -47,7 +47,10 @@ export default function ChoferApp({ usuario, onSesionCerrada }) {
   const [disponibleAbierto, setDisponibleAbierto] = useState(null)
   // Ciudad de descarga si el chofer eligio "No retorno"; null = elige sede.
   const [ciudadDisponible, setCiudadDisponible] = useState(null)
-  const [fotosGastos, setFotosGastos] = useState({})
+  // Fotos elegidas y aun no enviadas: sobreviven a una recarga de la pagina.
+  const [fotosGastos, setFotosGastos] = useState(() => leerFotosLocales(choferId))
+  // Viaje terminado al que el chofer le sube solo la foto, sin marcarse disponible.
+  const [soloFotoAbierta, setSoloFotoAbierta] = useState(null)
   // Fotos que ya llegaron al servidor en esta sesion: si falla el reporte
   // "disponible" despues, el reintento no vuelve a subirla.
   const [fotosEnviadas, setFotosEnviadas] = useState({})
@@ -240,33 +243,84 @@ export default function ChoferApp({ usuario, onSesionCerrada }) {
     }
     setEnviando(clave)
     try {
-      if (!yaSubida) {
-        setProgresoFoto({ fase: 'preparando', porcentaje: 0 })
-        // Deja pintar "Preparando foto" antes de que el telefono se ponga a comprimir.
-        await new Promise((resolve) => setTimeout(resolve, 60))
-        const comprimida = await comprimirImagen(archivo)
-        await subirFoto(viaje.id, comprimida)
-        setFotosEnviadas((prev) => ({ ...prev, [viaje.id]: true }))
-        setFotosGastos((prev) => { const siguiente = { ...prev }; delete siguiente[viaje.id]; return siguiente })
-      }
+      if (!yaSubida) await enviarFotoDeViaje(viaje.id, archivo)
       setProgresoFoto({ fase: 'confirmando', porcentaje: 100 })
       await api.post('/mi/reportes', { viajeId: viaje.id, tipoReporte: 'LIBRE', ubicacion }, { timeout: ESPERA_MS })
       await notifySuccess('Reporte enviado', 'Operaciones ya puede verlo en el panel.')
       setDisponibleAbierto(null)
       await cargar()
     } catch (err) {
-      if (axios.isCancel(err) && err.message === 'CANCELADO') {
-        await notifyWarning('Envio cancelado', 'La foto sigue lista. Puedes enviarla cuando tengas mejor senal.')
-      } else {
-        const mensaje = axios.isCancel(err)
-          ? 'La senal no alcanzo para enviar la foto. La foto sigue lista: busca mejor cobertura e intenta de nuevo.'
-          : err.response?.status === 413
-            ? 'La foto supera el limite permitido. Intenta tomarla nuevamente con menor resolucion.'
-            : err instanceof Error && !err.isAxiosError && err.message
-              ? err.message
-              : mensajeError(err, 'No se pudo enviar el reporte.')
-        await notifyError(mensaje)
-      }
+      await avisarErrorFoto(err, 'No se pudo enviar el reporte.')
+    } finally {
+      cancelarFotoRef.current = null
+      setProgresoFoto(null)
+      setEnviando('')
+    }
+  }
+
+  const avisarErrorFoto = async (err, porDefecto) => {
+    if (axios.isCancel(err) && err.message === 'CANCELADO') {
+      await notifyWarning('Envio cancelado', 'La foto sigue guardada en el telefono. Puedes enviarla cuando tengas mejor senal.')
+      return
+    }
+    const mensaje = axios.isCancel(err)
+      ? 'La senal no alcanzo para enviar la foto. La foto sigue guardada: busca mejor cobertura e intenta de nuevo.'
+      : err.response?.status === 413
+        ? 'La foto supera el limite permitido. Intenta tomarla nuevamente con menor resolucion.'
+        : err instanceof Error && !err.isAxiosError && err.message
+          ? err.message
+          : mensajeError(err, porDefecto)
+    await notifyError(mensaje)
+  }
+
+  // Comprime (si hace falta), sube y olvida la foto guardada en el telefono.
+  const enviarFotoDeViaje = async (viajeId, archivo) => {
+    setProgresoFoto({ fase: 'preparando', porcentaje: 0 })
+    // Deja pintar "Preparando foto" antes de que el telefono se ponga a comprimir.
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    const comprimida = await comprimirImagen(archivo)
+    await subirFoto(viajeId, comprimida)
+    setFotosEnviadas((prev) => ({ ...prev, [viajeId]: true }))
+    setFotosGastos((prev) => { const siguiente = { ...prev }; delete siguiente[viajeId]; return siguiente })
+    borrarFotoLocal(choferId, viajeId)
+  }
+
+  // Al elegir la foto se comprime enseguida y se guarda en el telefono, asi no
+  // se pierde si la pagina se recarga antes de enviarla.
+  const elegirFoto = async (viajeId, archivo) => {
+    if (!archivo) return
+    setEnviando('foto')
+    setProgresoFoto({ fase: 'preparando', porcentaje: 0 })
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 60))
+      const comprimida = await comprimirImagen(archivo)
+      setFotosGastos((prev) => ({ ...prev, [viajeId]: comprimida }))
+      await guardarFotoLocal(choferId, viajeId, comprimida)
+    } catch (err) {
+      await notifyError(err?.message || 'No se pudo leer la foto. Intenta tomarla de nuevo.')
+    } finally {
+      setProgresoFoto(null)
+      setEnviando('')
+    }
+  }
+
+  // "Subir foto de gastos": solo la foto, sin reporte de disponible. Sirve para
+  // viajes viejos cuando el chofer ya va en otro viaje.
+  const enviarSoloFoto = async (viaje) => {
+    if (navigator.onLine === false) {
+      await notifyError('Sin senal. Para enviar la foto necesitas conexion. La foto queda guardada en el telefono.')
+      return
+    }
+    const archivo = fotosGastos[viaje.id]
+    if (!archivo) return
+    setEnviando(viaje.id + 'FOTO')
+    try {
+      await enviarFotoDeViaje(viaje.id, archivo)
+      await notifySuccess('Foto enviada', 'La oficina ya puede liquidar este viaje.')
+      setSoloFotoAbierta(null)
+      await cargar()
+    } catch (err) {
+      await avisarErrorFoto(err, 'No se pudo enviar la foto.')
     } finally {
       cancelarFotoRef.current = null
       setProgresoFoto(null)
@@ -287,13 +341,22 @@ export default function ChoferApp({ usuario, onSesionCerrada }) {
     const formData = new FormData()
     formData.append('imagen', imagen, 'relacion-gastos.jpg')
     setProgresoFoto({ fase: 'subiendo', porcentaje: 0 })
-    vigilar()
+    // El corte por quietud se arma con el primer avance: un navegador que no
+    // informa el avance no debe cortar una subida que si esta ocurriendo.
     api.post(`/mi/viaje/${viajeId}/relacion-gastos`, formData, {
       timeout: FOTO_TOPE_MS,
       cancelToken: fuente.token,
       onUploadProgress: (evento) => {
-        vigilar()
         const total = evento.total || imagen.size
+        // Al 100% el telefono ya entrego todo: con mala senal la respuesta puede
+        // tardar mas de 30 s sin nuevos avances, asi que ya no se corta por
+        // quietud; queda solo el tope de 5 minutos.
+        if (total && evento.loaded >= total) {
+          clearTimeout(quieta)
+          setProgresoFoto({ fase: 'esperando', porcentaje: 100 })
+          return
+        }
+        vigilar()
         if (total) setProgresoFoto({ fase: 'subiendo', porcentaje: Math.min(100, Math.round((evento.loaded / total) * 100)) })
       },
     })
@@ -313,6 +376,7 @@ export default function ChoferApp({ usuario, onSesionCerrada }) {
   const viajesVisibles = viajesPorGrupo[filtroViajes]
 
   const viajeDisponible = disponibleAbierto ? data.viajes.find((viaje) => viaje.id === disponibleAbierto) : null
+  const viajeSoloFoto = soloFotoAbierta ? data.viajes.find((viaje) => viaje.id === soloFotoAbierta) : null
 
   if (loading && !data.chofer && !sinConexion) {
     return (
@@ -322,13 +386,30 @@ export default function ChoferApp({ usuario, onSesionCerrada }) {
     )
   }
 
+  if (viajeSoloFoto) {
+    return (
+      <PantallaDisponible
+        viaje={viajeSoloFoto}
+        soloFoto
+        archivo={fotosGastos[viajeSoloFoto.id] || null}
+        onArchivo={(archivo) => elegirFoto(viajeSoloFoto.id, archivo)}
+        fotoEnviada={Boolean(fotosEnviadas[viajeSoloFoto.id])}
+        bloqueado={Boolean(enviando)}
+        progreso={progresoFoto}
+        onCancelar={() => cancelarFotoRef.current?.()}
+        onVolver={() => setSoloFotoAbierta(null)}
+        onConfirmar={() => enviarSoloFoto(viajeSoloFoto)}
+      />
+    )
+  }
+
   if (viajeDisponible) {
     return (
       <PantallaDisponible
         viaje={viajeDisponible}
         ciudad={ciudadDisponible}
         archivo={fotosGastos[viajeDisponible.id] || null}
-        onArchivo={(archivo) => setFotosGastos((prev) => ({ ...prev, [viajeDisponible.id]: archivo }))}
+        onArchivo={(archivo) => elegirFoto(viajeDisponible.id, archivo)}
         fotoEnviada={Boolean(fotosEnviadas[viajeDisponible.id])}
         bloqueado={Boolean(enviando)}
         progreso={progresoFoto}
@@ -428,6 +509,9 @@ export default function ChoferApp({ usuario, onSesionCerrada }) {
               yaDisponible={viaje.reportes?.[0]?.tipoReporte === 'LIBRE'}
               onReporte={(payload) => enviarReporte(viaje.id, payload)}
               onDisponible={(ciudad = null) => { setCiudadDisponible(ciudad); setDisponibleAbierto(viaje.id) }}
+              fotoPendiente={!viaje.relacionGastosSubidaAt && !fotosEnviadas[viaje.id] && viaje.estadoFinanciero !== 'LIQUIDADO'}
+              onSubirFoto={() => setSoloFotoAbierta(viaje.id)}
+              otroViajeEnCurso={data.viajes.some((otro) => otro.id !== viaje.id && (otro.paradas || []).some((parada) => parada.estado !== 'COMPLETADA'))}
             >
               <div className="px-4 pb-4 empty:hidden">
                 <ChoferCombustibleSection

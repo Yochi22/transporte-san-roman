@@ -4,6 +4,7 @@ import { borrarLocal, guardarLocal, leerLocal } from '../lib/almacenLocal'
 // instante y funcione sin senal en carretera. Todo va por chofer.
 const claveCache = (choferId) => `tsr_mi_viaje_${choferId}`
 const claveCola = (choferId) => `tsr_cola_reportes_${choferId}`
+const claveFotos = (choferId) => `tsr_fotos_gastos_${choferId}`
 
 export const leerCacheViaje = (choferId) => (choferId ? leerLocal(claveCache(choferId)) : null)
 export const guardarCacheViaje = (choferId, contenido) => {
@@ -21,6 +22,58 @@ export const borrarDatosChofer = (choferId) => {
   if (!choferId) return
   borrarLocal(claveCache(choferId))
   borrarLocal(claveCola(choferId))
+  borrarLocal(claveFotos(choferId))
+}
+
+// Foto de la relacion de gastos ya comprimida (~350 KB), guardada en el
+// telefono apenas el chofer la elige: si la pagina se recarga (telefono con
+// poca memoria al volver de la camara, o se cerro la app) no la pierde. Se
+// borra cuando llega al servidor o al cerrar sesion.
+const blobADataUrl = (blob) => new Promise((resolve, reject) => {
+  const lector = new FileReader()
+  lector.onload = () => resolve(lector.result)
+  lector.onerror = () => reject(lector.error)
+  lector.readAsDataURL(blob)
+})
+
+const dataUrlABlob = (dataUrl) => {
+  const [cabecera, datos] = String(dataUrl).split(',')
+  const tipo = /data:([^;]+)/.exec(cabecera)?.[1] || 'image/jpeg'
+  const binario = atob(datos || '')
+  const bytes = new Uint8Array(binario.length)
+  for (let i = 0; i < binario.length; i += 1) bytes[i] = binario.charCodeAt(i)
+  return new Blob([bytes], { type: tipo })
+}
+
+export const leerFotosLocales = (choferId) => {
+  const guardadas = choferId ? leerLocal(claveFotos(choferId), {}) : {}
+  const fotos = {}
+  for (const [viajeId, dataUrl] of Object.entries(guardadas || {})) {
+    try {
+      fotos[viajeId] = dataUrlABlob(dataUrl)
+    } catch {
+      // foto danada: se ignora y el chofer la toma de nuevo
+    }
+  }
+  return fotos
+}
+
+export const guardarFotoLocal = async (choferId, viajeId, blob) => {
+  if (!choferId || !viajeId || !blob) return false
+  try {
+    const dataUrl = await blobADataUrl(blob)
+    return guardarLocal(claveFotos(choferId), { ...leerLocal(claveFotos(choferId), {}), [viajeId]: dataUrl })
+  } catch {
+    return false
+  }
+}
+
+export const borrarFotoLocal = (choferId, viajeId) => {
+  if (!choferId) return
+  const guardadas = { ...leerLocal(claveFotos(choferId), {}) }
+  delete guardadas[viajeId]
+  if (Object.keys(guardadas).length === 0) borrarLocal(claveFotos(choferId))
+  else guardarLocal(claveFotos(choferId), guardadas)
 }
 
 const nuevoId = () => (globalThis.crypto?.randomUUID

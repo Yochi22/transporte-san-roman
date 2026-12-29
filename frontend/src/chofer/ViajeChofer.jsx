@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { AlertTriangle, Check, Lock, MessageSquare, Moon, Navigation, Undo2 } from 'lucide-react'
+import { AlertTriangle, Camera, Check, Lock, MessageSquare, Moon, Navigation, Undo2 } from 'lucide-react'
 import { UBICACIONES_DISPONIBLE, formatDate, labelReporte } from '../lib/formato'
 import { TEMA_ETAPA, ciudadUltimaDescarga, etapasDelViaje } from './etapas'
 
@@ -136,7 +136,7 @@ function EtapaPendiente({ etapa, numero }) {
 // Tarjeta de un viaje en la app del chofer: etapas en orden (las hechas
 // resumidas, la actual con sus pasos y un solo boton grande, las siguientes
 // bloqueadas) y las acciones que valen en cualquier momento.
-export default function ViajeChofer({ viaje, bloqueado, yaDisponible, onReporte, onDisponible, children }) {
+export default function ViajeChofer({ viaje, bloqueado, yaDisponible, onReporte, onDisponible, fotoPendiente = false, onSubirFoto, otroViajeEnCurso = false, children }) {
   const [formulario, setFormulario] = useState(null)
   const [texto, setTexto] = useState('')
   const [eligiendoRetorno, setEligiendoRetorno] = useState(false)
@@ -145,6 +145,10 @@ export default function ViajeChofer({ viaje, bloqueado, yaDisponible, onReporte,
   const ciudadDescarga = ciudadUltimaDescarga(viaje)
   const todasCompletas = etapas.length > 0 && etapas.every((etapa) => etapa.estado === 'hecha')
   const retornando = Boolean(viaje.retornoInicioAt && !viaje.retornoFinAt)
+  // Viaje ya cerrado para el chofer: marco disponible, su retorno se cerro
+  // (llego o le agendaron otro viaje) o ya va en otro viaje. No se le ofrece
+  // retorno ni disponible: "Disponible" terminaria tambien el viaje en curso.
+  const cerrado = !retornando && (yaDisponible || Boolean(viaje.retornoFinAt) || otroViajeEnCurso)
   // La pernocta la decide el chofer en el camino: esta pernoctando si su ultimo
   // reporte de pernocta no fue seguido por una salida (EN_RUTA) ni otro avance.
   const ultimoReporte = (viaje.reportes || []).find((reporte) => reporte.tipoReporte !== 'OTRO' && reporte.tipoReporte !== 'NOVEDAD')
@@ -218,6 +222,10 @@ export default function ViajeChofer({ viaje, bloqueado, yaDisponible, onReporte,
             </div>
           )}
         </div>
+      ) : todasCompletas && cerrado ? (
+        <p className="mx-4 my-4 rounded-xl bg-tsr-navy-50 px-3.5 py-3 text-sm font-medium text-tsr-navy">
+          {otroViajeEnCurso ? 'Este viaje ya terminó y estás en otro viaje.' : 'Este viaje ya terminó.'}
+        </p>
       ) : todasCompletas && (
         <div className="mx-4 my-4 flex flex-col gap-3 rounded-xl border border-tsr-navy-line bg-tsr-navy-50 p-4">
           <div>
@@ -260,6 +268,19 @@ export default function ViajeChofer({ viaje, bloqueado, yaDisponible, onReporte,
               </button>
             )
           )}
+        </div>
+      )}
+
+      {todasCompletas && fotoPendiente && cerrado && (
+        <div className="mx-4 mt-4 flex flex-col gap-2 rounded-xl border border-tsr-sky-line bg-tsr-sky-50 p-3.5">
+          <p className="flex items-center gap-2 font-tsr text-[15px] font-bold text-tsr-navy-dark">
+            <Camera size={18} className="shrink-0 text-tsr-sky-strong" aria-hidden="true" />
+            Falta la foto de la relación de gastos
+          </p>
+          <button type="button" disabled={bloqueado} onClick={onSubirFoto} className="flex h-12 items-center justify-center gap-2 rounded-xl border border-tsr-sky-strong bg-white font-tsr text-[15px] font-bold text-tsr-sky-strong disabled:opacity-60">
+            Subir foto de gastos
+          </button>
+          <p className="text-xs leading-snug text-stone-600">Solo envía la foto para liquidar este viaje. No te marca disponible ni cambia tu viaje en curso.</p>
         </div>
       )}
 
