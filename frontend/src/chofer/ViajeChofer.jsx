@@ -286,7 +286,7 @@ export default function ViajeChofer({ viaje, bloqueado, yaDisponible, onReporte,
 
       {children}
 
-      {!yaDisponible && pernocta && (
+      {!cerrado && pernocta && (
         <div className="mx-4 mt-4 flex flex-col gap-2.5 rounded-xl border border-tsr-navy-line bg-tsr-navy-50 p-3.5">
           <div className="flex items-start gap-2.5">
             <Moon size={20} className="mt-0.5 shrink-0 text-tsr-navy" aria-hidden="true" />
@@ -302,7 +302,7 @@ export default function ViajeChofer({ viaje, bloqueado, yaDisponible, onReporte,
         </div>
       )}
 
-      {!yaDisponible && (
+      {!cerrado && (
         <div className="grid grid-cols-2 gap-2 p-4">
           <button type="button" disabled={bloqueado} onClick={() => abrir('novedad')} className="flex h-[52px] items-center justify-center gap-2 rounded-xl border border-tsr-red-line bg-tsr-red-50 font-tsr text-[15px] font-bold text-tsr-red-strong disabled:opacity-60">
             <AlertTriangle size={18} aria-hidden="true" />
