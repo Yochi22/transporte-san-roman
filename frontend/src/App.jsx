@@ -606,13 +606,14 @@ function Monitor({
           <div className="overflow-hidden rounded-md border border-neutral-200 bg-white">
             {listaSeleccion.map((camion) => {
               const viaje = camionViajeMap.get(camion.id) || camionRetornoMap.get(camion.id)
+              // Sin viaje no hay nada que abrir: fila simple (un boton deshabilitado
+              // se veria apagado por la regla global button:disabled).
+              const Fila = viaje ? 'button' : 'div'
               return (
-                <button
+                <Fila
                   key={camion.id}
-                  type="button"
-                  onClick={() => viaje && onSelect(viaje)}
-                  disabled={!viaje}
-                  className="flex w-full items-center justify-between gap-3 border-b border-neutral-100 px-4 py-3 text-left last:border-b-0 hover:bg-neutral-50 disabled:cursor-default disabled:hover:bg-white"
+                  {...(viaje ? { type: 'button', onClick: () => onSelect(viaje) } : {})}
+                  className={`flex w-full items-center justify-between gap-3 border-b border-neutral-100 px-4 py-3 text-left text-neutral-900 last:border-b-0 ${viaje ? 'hover:bg-neutral-50' : ''}`}
                 >
                   <div className="min-w-0">
                     <p className="truncate text-sm font-medium">{vehicleLabel(camion)}</p>
@@ -620,8 +621,14 @@ function Monitor({
                       {viaje ? `${viaje.codigo} - ${viaje.chofer?.nombre || 'Sin chofer'}${estaRetornando(viaje) ? ` - ${textoRetorno(viaje)}` : ''}` : formatUnitDrivers(camion)}
                     </p>
                   </div>
+                  {seleccionFlota === 'otra' && !viaje && (
+                    <span className="flex max-w-[50%] shrink-0 items-center gap-1 text-right text-xs font-medium text-neutral-700">
+                      <MapPin size={14} className="shrink-0 text-neutral-400" />
+                      <span className="truncate">{ubicacionDeFlota(camion) || 'Sin ubicacion'}</span>
+                    </span>
+                  )}
                   {viaje && <ChevronRight className="shrink-0 text-neutral-400" size={18} />}
-                </button>
+                </Fila>
               )
             })}
             {listaSeleccion.length === 0 && <Empty text="Sin unidades en esta categoria." />}
@@ -5114,6 +5121,9 @@ function textoRetorno(viaje) {
   if (!viaje?.retornoInicioAt) return ''
   if (!viaje.retornoFinAt) return `Retornando${viaje.retornoDestino ? ` a ${viaje.retornoDestino}` : ''} desde ${formatDate(viaje.retornoInicioAt)}`
   if (viaje.retornoCierre === 'NUEVO_VIAJE') return `Retorno cerrado por un viaje nuevo (${formatDate(viaje.retornoFinAt)})`
+  if (viaje.retornoDestino && !UBICACIONES_DISPONIBLE.includes(viaje.retornoDestino)) {
+    return `Al final no retorno: quedo disponible en ${viaje.retornoDestino} (${formatDate(viaje.retornoFinAt)})`
+  }
   return `Retorno: llego${viaje.retornoDestino ? ` a ${viaje.retornoDestino}` : ''} el ${formatDate(viaje.retornoFinAt)}`
 }
 

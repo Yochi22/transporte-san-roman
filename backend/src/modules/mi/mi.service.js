@@ -4,6 +4,15 @@ const combustibleService = require('../combustible/combustible.service')
 const { guardarArchivo, eliminarArchivo } = require('../../utils/almacenamientoRelacionGastos')
 const { retornoAbiertoWhere } = require('../../utils/retorno')
 
+// Sedes de la empresa. Un "Disponible" en otro lugar es el chofer que no
+// retorna y se queda en la ciudad donde descargo: el reporte lo dice claro.
+const SEDES = ['TSR1', 'TSR2', 'Estacionamiento Cagua']
+const textoDisponible = (ubicacion) => (
+  SEDES.some((sede) => sede.toLowerCase() === ubicacion.toLowerCase())
+    ? `Disponible: ${ubicacion}`
+    : `Disponible en ${ubicacion} (se queda donde descargo, no retorna a la sede)`
+)
+
 const TIPOS_VALIDOS = new Set(['LLEGADA', 'CARGANDO', 'DESCARGADO', 'ESPERANDO_DOCUMENTOS', 'EN_RUTA', 'ESPERANDO_INSTRUCCIONES', 'RETORNANDO', 'LIBRE', 'NOVEDAD', 'OTRO'])
 // Pasos que solo marcan una hora en la parada, sin cambiar su estado.
 const TIPOS_SOLO_HORA = new Set(['LLEGADA', 'ESPERANDO_DOCUMENTOS', 'EN_RUTA'])
@@ -187,7 +196,7 @@ const registrarReporte = async ({ choferId, viajeId, paradaId, tipoReporte, esta
   const mensajeOriginal = mensaje?.trim()
     || TEXTO_POR_DEFECTO[`${tipoReporte}:${estadoParadaFinal}`]
     || TEXTO_POR_DEFECTO[tipoReporte]
-    || (tipoReporte === 'LIBRE' ? `Disponible: ${ubicacion.trim()}` : null)
+    || (tipoReporte === 'LIBRE' ? textoDisponible(ubicacion.trim()) : null)
     || (tipoReporte === 'RETORNANDO' ? `Retornando a ${ubicacion.trim()}` : 'Reporte enviado desde la app')
 
   return aplicarReporteChofer({
