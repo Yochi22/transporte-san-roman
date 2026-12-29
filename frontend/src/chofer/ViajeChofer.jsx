@@ -226,7 +226,7 @@ export default function ViajeChofer({ viaje, bloqueado, yaDisponible, onReporte,
           )}
           {!eligiendoRetorno && (
             <button type="button" disabled={bloqueado} onClick={onDisponible} className="h-10 text-[13px] font-semibold text-tsr-navy underline underline-offset-2 disabled:opacity-60">
-              Ya estoy en la sede / Disponible
+              No retorno / Ya estoy disponible
             </button>
           )}
         </div>

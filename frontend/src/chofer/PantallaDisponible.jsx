@@ -5,6 +5,18 @@ import { UBICACIONES_DISPONIBLE } from '../lib/formato'
 // "Llegamos / Disponible": dos pasos (foto de la relacion de gastos y
 // ubicacion) y un boton para confirmar. Necesita senal porque sube la foto.
 // Si el viaje ya se liquido mientras retornaba, la foto ya no hace falta.
+// Ciudad de la ultima descarga ya hecha: el chofer puede quedar disponible
+// alli (no siempre vuelve a una sede) y salir de ahi al proximo viaje.
+const ciudadUltimaDescarga = (viaje) => {
+  const descarga = (viaje.paradas || [])
+    .filter((parada) => parada.tipo === 'DESCARGA' && parada.estado === 'COMPLETADA' && parada.ciudad?.trim())
+    .sort((a, b) => a.orden - b.orden)
+    .pop()
+  const ciudad = descarga?.ciudad.trim()
+  if (!ciudad || UBICACIONES_DISPONIBLE.some((sede) => sede.toLowerCase() === ciudad.toLowerCase())) return null
+  return ciudad
+}
+
 const TEXTO_FASE = {
   preparando: 'Preparando la foto...',
   subiendo: 'Enviando la foto',
@@ -16,6 +28,15 @@ export default function PantallaDisponible({ viaje, archivo, onArchivo, fotoEnvi
   const [ubicacion, setUbicacion] = useState(
     retornando && UBICACIONES_DISPONIBLE.includes(viaje.retornoDestino) ? viaje.retornoDestino : UBICACIONES_DISPONIBLE[0]
   )
+  const ciudadDescarga = ciudadUltimaDescarga(viaje)
+  const opciones = [
+    ...UBICACIONES_DISPONIBLE.map((sede) => ({ valor: sede, texto: sede })),
+    ...(ciudadDescarga ? [{
+      valor: ciudadDescarga,
+      texto: `Donde descargué: ${ciudadDescarga}`,
+      ayuda: 'Elige esta opción si te quedas en la ciudad donde descargaste y de allí sales al próximo viaje.',
+    }] : []),
+  ]
   const sinFoto = viaje.estadoFinanciero === 'LIQUIDADO'
   const yaSubida = Boolean(viaje.relacionGastosSubidaAt) || sinFoto || fotoEnviada
   const vistaPrevia = useMemo(() => (archivo ? URL.createObjectURL(archivo) : null), [archivo])
@@ -29,7 +50,7 @@ export default function PantallaDisponible({ viaje, archivo, onArchivo, fotoEnvi
           <ChevronLeft size={20} aria-hidden="true" />
         </button>
         <div className="min-w-0">
-          <p className="truncate font-tsr text-lg font-bold text-white">{retornando ? 'Llegamos / Disponible' : 'Regresamos / Disponible'}</p>
+          <p className="truncate font-tsr text-lg font-bold text-white">{retornando ? 'Llegamos / Disponible' : 'Quedo disponible'}</p>
           <p className="truncate text-xs text-tsr-navy-line">{viaje.codigo} · {viaje.empresa?.nombre || 'Sin empresa'}</p>
         </div>
       </header>
@@ -75,11 +96,14 @@ export default function PantallaDisponible({ viaje, archivo, onArchivo, fotoEnvi
               ¿Dónde quedaste disponible?
             </p>
             <div className="flex flex-col gap-2" role="radiogroup">
-              {UBICACIONES_DISPONIBLE.map((opcion) => (
-                <label key={opcion} className={`flex h-[52px] cursor-pointer items-center gap-3 rounded-xl px-3.5 ${ubicacion === opcion ? 'border-2 border-tsr-navy bg-tsr-navy-50' : 'border border-stone-200'}`}>
-                  <input type="radio" name={`ubicacion-${viaje.id}`} checked={ubicacion === opcion} onChange={() => setUbicacion(opcion)} className="h-5 w-5 accent-tsr-navy" />
-                  <span className={`text-[15px] ${ubicacion === opcion ? 'font-semibold' : 'font-medium'}`}>{opcion}</span>
-                </label>
+              {opciones.map((opcion) => (
+                <div key={opcion.valor} className="flex flex-col gap-1">
+                  <label className={`flex min-h-[52px] cursor-pointer items-center gap-3 rounded-xl px-3.5 py-2 ${ubicacion === opcion.valor ? 'border-2 border-tsr-navy bg-tsr-navy-50' : 'border border-stone-200'}`}>
+                    <input type="radio" name={`ubicacion-${viaje.id}`} checked={ubicacion === opcion.valor} onChange={() => setUbicacion(opcion.valor)} className="h-5 w-5 shrink-0 accent-tsr-navy" />
+                    <span className={`min-w-0 text-[15px] ${ubicacion === opcion.valor ? 'font-semibold' : 'font-medium'}`}>{opcion.texto}</span>
+                  </label>
+                  {opcion.ayuda && <p className="px-1 text-xs leading-snug text-stone-500">{opcion.ayuda}</p>}
+                </div>
               ))}
             </div>
           </section>
