@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { AlertTriangle, Check, Lock, MessageSquare, Navigation, Undo2 } from 'lucide-react'
+import { AlertTriangle, Check, Lock, MessageSquare, Moon, Navigation, Undo2 } from 'lucide-react'
 import { UBICACIONES_DISPONIBLE, formatDate, labelReporte } from '../lib/formato'
 import { TEMA_ETAPA, ciudadUltimaDescarga, etapasDelViaje } from './etapas'
 
@@ -145,12 +145,25 @@ export default function ViajeChofer({ viaje, bloqueado, yaDisponible, onReporte,
   const ciudadDescarga = ciudadUltimaDescarga(viaje)
   const todasCompletas = etapas.length > 0 && etapas.every((etapa) => etapa.estado === 'hecha')
   const retornando = Boolean(viaje.retornoInicioAt && !viaje.retornoFinAt)
+  // La pernocta la decide el chofer en el camino: esta pernoctando si su ultimo
+  // reporte de pernocta no fue seguido por una salida (EN_RUTA) ni otro avance.
+  const ultimoReporte = (viaje.reportes || []).find((reporte) => reporte.tipoReporte !== 'OTRO' && reporte.tipoReporte !== 'NOVEDAD')
+  const pernocta = ultimoReporte?.tipoReporte === 'EN_PERNOCTA' ? ultimoReporte : null
+  const [lugarPernocta, setLugarPernocta] = useState('')
 
   const iniciarRetorno = async () => {
     const enviado = await onReporte({ tipoReporte: 'RETORNANDO', ubicacion: destinoRetorno })
     if (enviado) setEligiendoRetorno(false)
   }
   const unidades = (viaje.unidades || []).map((unidad) => unidad.camion?.placa).filter(Boolean).join(' + ') || viaje.camion?.placa || 'Sin unidad'
+
+  const enviarPernocta = async () => {
+    const enviado = await onReporte({ tipoReporte: 'EN_PERNOCTA', ubicacion: lugarPernocta.trim() })
+    if (enviado) {
+      setFormulario(null)
+      setLugarPernocta('')
+    }
+  }
 
   const enviarTexto = async () => {
     const enviado = await onReporte({ tipoReporte: formulario === 'novedad' ? 'NOVEDAD' : 'OTRO', mensaje: texto })
@@ -252,6 +265,22 @@ export default function ViajeChofer({ viaje, bloqueado, yaDisponible, onReporte,
 
       {children}
 
+      {!yaDisponible && pernocta && (
+        <div className="mx-4 mt-4 flex flex-col gap-2.5 rounded-xl border border-tsr-navy-line bg-tsr-navy-50 p-3.5">
+          <div className="flex items-start gap-2.5">
+            <Moon size={20} className="mt-0.5 shrink-0 text-tsr-navy" aria-hidden="true" />
+            <div>
+              <p className="font-tsr text-[16px] font-bold text-tsr-navy">Estás pernoctando</p>
+              <p className="text-[13px] text-stone-600">{pernocta.ubicacion || 'Sin lugar'} · desde {formatDate(pernocta.createdAt)}</p>
+            </div>
+          </div>
+          <button type="button" disabled={bloqueado} onClick={() => onReporte({ tipoReporte: 'EN_RUTA', mensaje: 'Salio de la pernocta, sigue el viaje' })} className="flex h-[52px] items-center justify-center gap-2 rounded-xl bg-tsr-navy font-tsr text-[16px] font-bold text-white disabled:opacity-60">
+            <Navigation size={18} aria-hidden="true" />
+            Salí de la pernocta / sigo el viaje
+          </button>
+        </div>
+      )}
+
       {!yaDisponible && (
         <div className="grid grid-cols-2 gap-2 p-4">
           <button type="button" disabled={bloqueado} onClick={() => abrir('novedad')} className="flex h-[52px] items-center justify-center gap-2 rounded-xl border border-tsr-red-line bg-tsr-red-50 font-tsr text-[15px] font-bold text-tsr-red-strong disabled:opacity-60">
@@ -265,13 +294,30 @@ export default function ViajeChofer({ viaje, bloqueado, yaDisponible, onReporte,
           <button type="button" disabled={bloqueado} onClick={() => onReporte({ tipoReporte: 'ESPERANDO_INSTRUCCIONES' })} className="col-span-2 h-12 rounded-xl border border-stone-200 bg-white font-tsr text-[15px] font-semibold text-stone-700 disabled:opacity-60">
             Esperando instrucciones
           </button>
+          {!pernocta && (
+            <button type="button" disabled={bloqueado} onClick={() => abrir('pernocta')} className="col-span-2 flex h-12 items-center justify-center gap-2 rounded-xl border border-stone-200 bg-white font-tsr text-[15px] font-semibold text-stone-700 disabled:opacity-60">
+              <Moon size={17} aria-hidden="true" />
+              Voy a pernoctar
+            </button>
+          )}
+          {formulario === 'pernocta' && (
+            <div className="col-span-2 flex flex-col gap-2 rounded-xl border border-stone-200 bg-stone-50 p-3">
+              <label className="text-sm font-semibold text-stone-800" htmlFor={`pernocta-${viaje.id}`}>¿Dónde vas a pernoctar?</label>
+              <input id={`pernocta-${viaje.id}`} value={lugarPernocta} onChange={(event) => setLugarPernocta(event.target.value)} className="input" maxLength={200} placeholder="Ej: Tinaquillo, bomba de la entrada" />
+              <p className="text-xs leading-snug text-stone-500">Úsalo si se te hizo tarde y paras a dormir en el camino. Al salir, toca “Salí de la pernocta”.</p>
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setFormulario(null)} className="btn-secondary">Cancelar</button>
+                <button type="button" disabled={!lugarPernocta.trim() || bloqueado} onClick={enviarPernocta} className="btn-primary bg-tsr-navy">Enviar</button>
+              </div>
+            </div>
+          )}
           {!todasCompletas && (
             <button type="button" disabled={bloqueado} onClick={() => onDisponible()} className="col-span-2 h-10 text-[13px] font-semibold text-tsr-navy underline underline-offset-2 disabled:opacity-60">
               Regresamos / Disponible
             </button>
           )}
 
-          {formulario && (
+          {(formulario === 'novedad' || formulario === 'mensaje') && (
             <div className={`col-span-2 flex flex-col gap-2 rounded-xl border p-3 ${formulario === 'novedad' ? 'border-tsr-red-line bg-tsr-red-50' : 'border-stone-200 bg-stone-50'}`}>
               <label className="text-sm font-semibold text-stone-800" htmlFor={`texto-${viaje.id}`}>
                 {formulario === 'novedad' ? 'Describe la novedad' : 'Escribe tu mensaje para operaciones'}
