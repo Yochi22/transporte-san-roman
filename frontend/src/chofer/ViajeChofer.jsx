@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { AlertTriangle, Check, Lock, MessageSquare, Navigation, Undo2 } from 'lucide-react'
 import { UBICACIONES_DISPONIBLE, formatDate, labelReporte } from '../lib/formato'
-import { TEMA_ETAPA, etapasDelViaje } from './etapas'
+import { TEMA_ETAPA, ciudadUltimaDescarga, etapasDelViaje } from './etapas'
 
 const hoyTexto = () => new Date().toDateString()
 
@@ -142,6 +142,7 @@ export default function ViajeChofer({ viaje, bloqueado, yaDisponible, onReporte,
   const [eligiendoRetorno, setEligiendoRetorno] = useState(false)
   const [destinoRetorno, setDestinoRetorno] = useState(UBICACIONES_DISPONIBLE[0])
   const etapas = etapasDelViaje(viaje)
+  const ciudadDescarga = ciudadUltimaDescarga(viaje)
   const todasCompletas = etapas.length > 0 && etapas.every((etapa) => etapa.estado === 'hecha')
   const retornando = Boolean(viaje.retornoInicioAt && !viaje.retornoFinAt)
 
@@ -192,7 +193,7 @@ export default function ViajeChofer({ viaje, bloqueado, yaDisponible, onReporte,
             <p className="text-[13px] text-tsr-navy">Desde las {horaCorta(viaje.retornoInicioAt)}</p>
             <p className="text-[13px] text-tsr-navy">Puedes seguir reportando novedades en el camino. Al llegar, confírmalo aquí.</p>
           </div>
-          <button type="button" disabled={bloqueado} onClick={onDisponible} className="h-14 rounded-xl bg-tsr-navy font-tsr text-lg font-bold text-white disabled:opacity-60">
+          <button type="button" disabled={bloqueado} onClick={() => onDisponible()} className="h-14 rounded-xl bg-tsr-navy font-tsr text-lg font-bold text-white disabled:opacity-60">
             Llegamos / Disponible
           </button>
         </div>
@@ -225,9 +226,18 @@ export default function ViajeChofer({ viaje, bloqueado, yaDisponible, onReporte,
             </button>
           )}
           {!eligiendoRetorno && (
-            <button type="button" disabled={bloqueado} onClick={onDisponible} className="h-10 text-[13px] font-semibold text-tsr-navy underline underline-offset-2 disabled:opacity-60">
-              No retorno / Ya estoy disponible
-            </button>
+            ciudadDescarga ? (
+              <div className="flex flex-col items-center">
+                <button type="button" disabled={bloqueado} onClick={() => onDisponible(ciudadDescarga)} className="h-10 text-[13px] font-semibold text-tsr-navy underline underline-offset-2 disabled:opacity-60">
+                  No retorno: quedo disponible en {ciudadDescarga}
+                </button>
+                <p className="text-center text-xs leading-snug text-stone-500">Úsalo si no regresas a una sede y de aquí sales al próximo viaje.</p>
+              </div>
+            ) : (
+              <button type="button" disabled={bloqueado} onClick={() => onDisponible()} className="h-10 text-[13px] font-semibold text-tsr-navy underline underline-offset-2 disabled:opacity-60">
+                Ya estoy en la sede / Disponible
+              </button>
+            )
           )}
         </div>
       )}
@@ -248,7 +258,7 @@ export default function ViajeChofer({ viaje, bloqueado, yaDisponible, onReporte,
             Esperando instrucciones
           </button>
           {!todasCompletas && (
-            <button type="button" disabled={bloqueado} onClick={onDisponible} className="col-span-2 h-10 text-[13px] font-semibold text-tsr-navy underline underline-offset-2 disabled:opacity-60">
+            <button type="button" disabled={bloqueado} onClick={() => onDisponible()} className="col-span-2 h-10 text-[13px] font-semibold text-tsr-navy underline underline-offset-2 disabled:opacity-60">
               Regresamos / Disponible
             </button>
           )}

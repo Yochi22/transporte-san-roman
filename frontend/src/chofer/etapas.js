@@ -1,3 +1,5 @@
+import { UBICACIONES_DISPONIBLE } from '../lib/formato'
+
 // Pasos que el chofer reporta en cada etapa del viaje, en orden. Cada paso
 // sabe si ya se hizo (con su hora) y que reporte envia al tocarlo. La carga
 // termina al salir hacia el destino; la espera de documentos es opcional.
@@ -94,4 +96,16 @@ export const etapasDelViaje = (viaje) => {
     const alternativo = siguiente?.opcional ? pasos[pasos.indexOf(siguiente) + 1] || null : null
     return { parada, indice, pasos, estado, siguiente, alternativo }
   })
+}
+
+// Ciudad de la ultima descarga ya hecha: el chofer puede quedar disponible
+// alli (no siempre vuelve a una sede) y salir de ahi al proximo viaje.
+export const ciudadUltimaDescarga = (viaje) => {
+  const descarga = (viaje.paradas || [])
+    .filter((parada) => parada.tipo === 'DESCARGA' && parada.estado === 'COMPLETADA' && parada.ciudad?.trim())
+    .sort((a, b) => a.orden - b.orden)
+    .pop()
+  const ciudad = descarga?.ciudad.trim()
+  if (!ciudad || UBICACIONES_DISPONIBLE.some((sede) => sede.toLowerCase() === ciudad.toLowerCase())) return null
+  return ciudad
 }

@@ -45,6 +45,8 @@ export default function ChoferApp({ usuario, onSesionCerrada }) {
   const [error, setError] = useState('')
   const [enviando, setEnviando] = useState('')
   const [disponibleAbierto, setDisponibleAbierto] = useState(null)
+  // Ciudad de descarga si el chofer eligio "No retorno"; null = elige sede.
+  const [ciudadDisponible, setCiudadDisponible] = useState(null)
   const [fotosGastos, setFotosGastos] = useState({})
   // Fotos que ya llegaron al servidor en esta sesion: si falla el reporte
   // "disponible" despues, el reintento no vuelve a subirla.
@@ -324,6 +326,7 @@ export default function ChoferApp({ usuario, onSesionCerrada }) {
     return (
       <PantallaDisponible
         viaje={viajeDisponible}
+        ciudad={ciudadDisponible}
         archivo={fotosGastos[viajeDisponible.id] || null}
         onArchivo={(archivo) => setFotosGastos((prev) => ({ ...prev, [viajeDisponible.id]: archivo }))}
         fotoEnviada={Boolean(fotosEnviadas[viajeDisponible.id])}
@@ -424,7 +427,7 @@ export default function ChoferApp({ usuario, onSesionCerrada }) {
               bloqueado={Boolean(enviando)}
               yaDisponible={viaje.reportes?.[0]?.tipoReporte === 'LIBRE'}
               onReporte={(payload) => enviarReporte(viaje.id, payload)}
-              onDisponible={() => setDisponibleAbierto(viaje.id)}
+              onDisponible={(ciudad = null) => { setCiudadDisponible(ciudad); setDisponibleAbierto(viaje.id) }}
             >
               <div className="px-4 pb-4 empty:hidden">
                 <ChoferCombustibleSection
