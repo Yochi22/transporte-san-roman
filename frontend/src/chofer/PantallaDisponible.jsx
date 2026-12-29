@@ -31,7 +31,7 @@ export default function PantallaDisponible({ viaje, ciudad = null, archivo, onAr
           <ChevronLeft size={20} aria-hidden="true" />
         </button>
         <div className="min-w-0">
-          <p className="truncate font-tsr text-lg font-bold text-white">{retornando ? 'Llegamos / Disponible' : ciudad ? 'Quedo disponible' : 'Regresamos / Disponible'}</p>
+          <p className="truncate font-tsr text-lg font-bold text-white">{ciudad ? 'Quedo disponible' : retornando ? 'Llegamos / Disponible' : 'Regresamos / Disponible'}</p>
           <p className="truncate text-xs text-tsr-navy-line">{viaje.codigo} · {viaje.empresa?.nombre || 'Sin empresa'}</p>
         </div>
       </header>

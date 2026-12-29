@@ -196,6 +196,14 @@ export default function ViajeChofer({ viaje, bloqueado, yaDisponible, onReporte,
           <button type="button" disabled={bloqueado} onClick={() => onDisponible()} className="h-14 rounded-xl bg-tsr-navy font-tsr text-lg font-bold text-white disabled:opacity-60">
             Llegamos / Disponible
           </button>
+          {ciudadDescarga && (
+            <div className="flex flex-col items-center">
+              <button type="button" disabled={bloqueado} onClick={() => onDisponible(ciudadDescarga)} className="min-h-10 py-1.5 text-[13px] font-semibold text-tsr-navy underline underline-offset-2 disabled:opacity-60">
+                Al final no retorno: quedo disponible en {ciudadDescarga}
+              </button>
+              <p className="text-center text-xs leading-snug text-tsr-navy">Úsalo si te quedas donde descargaste y de aquí sales al próximo viaje.</p>
+            </div>
+          )}
         </div>
       ) : todasCompletas && (
         <div className="mx-4 my-4 flex flex-col gap-3 rounded-xl border border-tsr-navy-line bg-tsr-navy-50 p-4">
