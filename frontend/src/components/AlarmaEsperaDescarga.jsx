@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react'
-import { AlarmClock, BellOff, Volume2 } from 'lucide-react'
 import { api } from '../lib/api'
 import { notifyError } from '../lib/alerts'
 import { useAhora } from '../lib/useAhora'
@@ -12,6 +11,7 @@ export default function AlarmaEsperaDescarga({ viajes, onSelect, onDone }) {
   const [ahora, setAhora] = useState(() => Date.now())
   const [bloqueado, setBloqueado] = useState(() => sonidoBloqueado())
   const [apagando, setApagando] = useState('')
+  const [verTodas, setVerTodas] = useState(false)
 
   useEffect(() => {
     const id = setInterval(() => setAhora(Date.now()), 30000)
@@ -58,75 +58,77 @@ export default function AlarmaEsperaDescarga({ viajes, onSelect, onDone }) {
     }
   }
 
+  // Maximo 3 filas a la vista para que no empuje el contenido del panel.
+  const MAX_FILAS = 3
+  const visibles = verTodas ? sonando : sonando.slice(0, MAX_FILAS)
+  const ocultas = sonando.length - visibles.length
+
   return (
-    <section className="border-b border-red-300 bg-red-50 px-4 py-3 sm:px-6 lg:px-8" role="alert">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <p className="flex items-center gap-2 text-[13px] font-semibold text-red-800">
-          <AlarmClock size={16} className="shrink-0 animate-pulse" />
-          Retraso en descarga: llegaron al sitio y no han empezado a descargar
-        </p>
+    <section className="border-b border-neutral-200 bg-white px-4 sm:px-6 lg:px-8" role="alert">
+      <div className="flex items-center gap-2 py-2 text-[13px]">
+        <span className="h-2 w-2 shrink-0 rounded-full bg-red-600" />
+        <span className="font-semibold text-neutral-900">Descarga sin empezar</span>
+        <span className="text-neutral-500">{sonando.length === 1 ? '1 viaje' : `${sonando.length} viajes`} llegaron al sitio y no han empezado</span>
         {bloqueado && (
-          <button type="button" onClick={() => activarSonido().then(() => setBloqueado(sonidoBloqueado()))} className="flex items-center gap-1 self-start text-xs font-medium text-red-800 underline">
-            <Volume2 size={14} />
-            Toca aqui para activar el sonido
+          <button type="button" onClick={() => activarSonido().then(() => setBloqueado(sonidoBloqueado()))} className="ml-auto text-xs font-medium text-red-700 underline">
+            Activar sonido
           </button>
         )}
       </div>
-      <div className="mt-2 grid gap-2">
-        {sonando.map((item) => (
-          <div key={item.retraso.parada.id} className={`flex flex-col gap-2 rounded-md border bg-white px-3 py-2 text-[13px] sm:flex-row sm:items-center ${item.retraso.nivel >= 2 ? 'border-red-400' : 'border-amber-300'}`}>
-            <button type="button" onClick={() => onSelect(item.viaje)} className="min-w-0 flex-1 text-left hover:underline">
-              <span className="font-semibold">{item.viaje.codigo}</span>
-              {' · '}{item.viaje.chofer?.nombre || 'Sin chofer'}
-              {' · '}{item.retraso.parada.lugar}{item.retraso.parada.ciudad ? `, ${item.retraso.parada.ciudad}` : ''}
-              <span className={`ml-1 font-semibold ${item.retraso.nivel >= 2 ? 'text-red-700' : 'text-amber-700'}`}>
-                · {formatoEspera(item.retraso.minutos)} esperando{item.retraso.nivel >= 2 ? ' (limite de 4 h)' : ''}
-              </span>
-            </button>
-            <button type="button" onClick={() => apagar(item)} disabled={Boolean(apagando)} className="btn-secondary shrink-0 self-start text-red-800 sm:self-auto">
-              <BellOff size={16} />
-              {apagando === item.retraso.parada.id ? 'Apagando...' : 'Apagar alarma'}
-            </button>
-          </div>
-        ))}
-      </div>
+      <ul className="divide-y divide-neutral-100 border-t border-neutral-100">
+        {visibles.map((item) => {
+          const limite = item.retraso.nivel >= 2
+          return (
+            <li key={item.retraso.parada.id} className="flex items-center gap-3 py-1.5 text-[13px]">
+              <button type="button" onClick={() => onSelect(item.viaje)} className="grid min-w-0 flex-1 gap-x-4 text-left sm:grid-cols-[130px_minmax(0,1fr)_minmax(0,1.3fr)_110px] sm:items-center">
+                <span className="font-medium text-neutral-900 hover:underline">{item.viaje.codigo}</span>
+                <span className="truncate text-neutral-600">{item.viaje.chofer?.nombre || 'Sin chofer'}</span>
+                <span className="truncate text-neutral-500">{item.retraso.parada.lugar}{item.retraso.parada.ciudad ? `, ${item.retraso.parada.ciudad}` : ''}</span>
+                <span className={`font-semibold tabular-nums ${limite ? 'text-red-700' : 'text-amber-700'}`}>{formatoEspera(item.retraso.minutos)}</span>
+              </button>
+              <button type="button" onClick={() => apagar(item)} disabled={Boolean(apagando)} className="h-7 shrink-0 rounded border border-neutral-300 px-2.5 text-xs font-medium text-neutral-700 hover:bg-neutral-50 disabled:opacity-50">
+                {apagando === item.retraso.parada.id ? 'Apagando...' : 'Apagar alarma'}
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+      {(ocultas > 0 || verTodas) && sonando.length > MAX_FILAS && (
+        <button type="button" onClick={() => setVerTodas((valor) => !valor)} className="mb-1.5 text-xs font-medium text-neutral-600 underline">
+          {verTodas ? 'Ver menos' : `Ver ${ocultas} mas`}
+        </button>
+      )}
     </section>
   )
 }
 
-// Marca de retraso para tarjetas y filas de viaje: ambar a las 2 horas, roja
-// a las 4. No aparece antes de las 2 horas.
+// Linea de retraso para tarjetas y filas de viaje: ambar a las 2 horas, roja
+// a las 4. No aparece antes de las 2 horas ni despues de empezar la descarga.
 export function RetrasoDescargaBadge({ viaje, className = '' }) {
   const ahora = useAhora()
   const retraso = retrasoDescargaDelViaje(viaje, ahora)
   if (!retraso) return null
-  const rojo = retraso.nivel >= 2
+  const limite = retraso.nivel >= 2
   return (
-    <span className={`inline-flex max-w-full items-center gap-1 rounded-md leading-tight px-2 py-0.5 text-xs font-semibold ${rojo ? 'bg-red-600 text-white' : 'bg-amber-100 text-amber-900'} ${className}`}>
-      <AlarmClock size={12} className="shrink-0" />
-      <span>Sin empezar descarga: {formatoEspera(retraso.minutos)}{retraso.sonando ? '' : ' · alarma apagada'}</span>
-    </span>
+    <p className={`text-xs font-medium ${limite ? 'text-red-700' : 'text-amber-700'} ${className}`}>
+      <span className={`mr-1.5 inline-block h-1.5 w-1.5 rounded-full align-middle ${limite ? 'bg-red-600' : 'bg-amber-500'}`} />
+      <span className="whitespace-nowrap tabular-nums">{formatoEspera(retraso.minutos)}</span> sin empezar la descarga
+    </p>
   )
 }
 
-// Linea para el detalle de una parada de descarga en espera.
+// Linea en el detalle de una parada: solo mientras espera. Al empezar la
+// descarga desaparece, junto con quien apago la alarma.
 export function EsperaDescargaParada({ parada }) {
   const ahora = useAhora()
-  const minutos = parada.tipo === 'DESCARGA' && parada.llegadaAt && !parada.inicioAt && parada.estado !== 'COMPLETADA'
-    ? Math.floor((ahora - new Date(parada.llegadaAt).getTime()) / 60000)
-    : null
+  const enEspera = parada.tipo === 'DESCARGA' && parada.llegadaAt && !parada.inicioAt && parada.estado !== 'COMPLETADA'
+  if (!enEspera) return null
+  const minutos = Math.floor((ahora - new Date(parada.llegadaAt).getTime()) / 60000)
+  if (minutos < 120) return null
   return (
-    <>
-      {minutos !== null && minutos >= 120 && (
-        <p className={`mt-1 text-xs font-semibold ${minutos >= 240 ? 'text-red-700' : 'text-amber-700'}`}>
-          Lleva {formatoEspera(minutos)} sin empezar a descargar
-        </p>
-      )}
-      {parada.alarmaApagadaAt && (
-        <p className="mt-1 text-xs text-neutral-500">
-          Alarma de {parada.alarmaApagadaNivel >= 2 ? '4' : '2'} h apagada por {parada.alarmaApagadaPorNombre || 'un usuario'} ({new Date(parada.alarmaApagadaAt).toLocaleString('es-VE', { day: '2-digit', month: '2-digit', hour: 'numeric', minute: '2-digit' })})
-        </p>
-      )}
-    </>
+    <p className={`mt-1 text-xs font-medium ${minutos >= 240 ? 'text-red-700' : 'text-amber-700'}`}>
+      {formatoEspera(minutos)} sin empezar a descargar
+      {parada.alarmaApagadaAt && <span className="font-normal text-neutral-500"> · alarma apagada por {parada.alarmaApagadaPorNombre || 'un usuario'}</span>}
+    </p>
   )
 }

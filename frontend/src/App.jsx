@@ -5851,7 +5851,7 @@ async function imageToDataUrl(src) {
 function bordeRetrasoDescarga(viaje, ahora) {
   const retraso = retrasoDescargaDelViaje(viaje, ahora)
   if (!retraso) return 'border-neutral-200 hover:border-neutral-300'
-  return retraso.nivel >= 2 ? 'border-2 border-red-500' : 'border-2 border-amber-400'
+  return retraso.nivel >= 2 ? 'border-red-300' : 'border-amber-300'
 }
 
 function playAlertSound() {
