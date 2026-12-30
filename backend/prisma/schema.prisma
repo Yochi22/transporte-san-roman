@@ -419,6 +419,12 @@ model Parada {
   documentosAt      DateTime?    @map("documentos_at")
   salidaAt          DateTime?    @map("salida_at")
   completadaAt      DateTime?    @map("completada_at")
+  // Alarma de espera en la descarga: suena en el panel a las 2 y a las 4
+  // horas de llegadaAt si la descarga no empezo (inicioAt nulo). Guarda el
+  // ultimo nivel apagado (1 = 2 horas, 2 = 4 horas) y quien lo apago.
+  alarmaApagadaNivel     Int       @default(0) @map("alarma_apagada_nivel")
+  alarmaApagadaAt        DateTime? @map("alarma_apagada_at")
+  alarmaApagadaPorNombre String?   @map("alarma_apagada_por_nombre")
   createdAt         DateTime     @default(now()) @map("created_at")
 
   viaje       Viaje        @relation(fields: [viajeId], references: [id])

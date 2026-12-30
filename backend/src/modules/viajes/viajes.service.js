@@ -730,6 +730,32 @@ const enviarALiquidar = async (id, usuarioNombre = null) => {
   return obtener(id)
 }
 
+// Alarma de espera en la descarga (ver Parada.alarmaApagadaNivel). El nivel
+// se calcula aqui con la hora del servidor: 1 a partir de 2 horas desde la
+// llegada, 2 a partir de 4. Apagar guarda el nivel actual.
+const HORAS_ALARMA_ESPERA = [2, 4]
+
+const nivelEsperaDescarga = (parada, ahora = new Date()) => {
+  if (parada.tipo !== 'DESCARGA' || !parada.llegadaAt || parada.inicioAt || parada.estado === 'COMPLETADA') return 0
+  const horas = (ahora.getTime() - new Date(parada.llegadaAt).getTime()) / 3600000
+  return HORAS_ALARMA_ESPERA.filter((limite) => horas >= limite).length
+}
+
+const apagarAlarmaEspera = async (viajeId, paradaId, usuarioNombre = null) => {
+  const parada = await prisma.parada.findFirstOrThrow({
+    where: { id: paradaId, viajeId },
+    include: { viaje: { select: { estadoLogistico: true } } }
+  })
+  if (parada.viaje.estadoLogistico === 'CANCELADO') throw { status: 409, message: 'El viaje esta cancelado' }
+  const nivel = nivelEsperaDescarga(parada)
+  if (nivel === 0) throw { status: 409, message: 'Esta parada no tiene una alarma de espera activa' }
+  if (parada.alarmaApagadaNivel >= nivel) return parada
+  return prisma.parada.update({
+    where: { id: paradaId },
+    data: { alarmaApagadaNivel: nivel, alarmaApagadaAt: new Date(), alarmaApagadaPorNombre: usuarioNombre }
+  })
+}
+
 const recalcularEstadoRecursos = async (tx, choferId, camionIds, ubicacion = null) => {
   const unidadIds = Array.isArray(camionIds) ? camionIds : [camionIds]
   const [viajesChofer, camiones] = await Promise.all([
@@ -792,6 +818,7 @@ module.exports = {
   confirmarDocumentacion,
   listarPendientesLiquidacion,
   enviarALiquidar,
+  apagarAlarmaEspera,
   agregarTramo,
   actualizarRuta,
   cancelar,

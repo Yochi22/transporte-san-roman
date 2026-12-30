@@ -7,6 +7,9 @@ import VencimientosView from './components/VencimientosView.jsx'
 import DocumentosModal from './components/DocumentosModal.jsx'
 import ExportarExcel from './components/ExportarExcel.jsx'
 import MapaFlota from './components/MapaFlota.jsx'
+import AlarmaEsperaDescarga, { EsperaDescargaParada, RetrasoDescargaBadge } from './components/AlarmaEsperaDescarga.jsx'
+import { useAhora } from './lib/useAhora'
+import { retrasoDescargaDelViaje } from './lib/esperaDescarga'
 import { HuellasControl, MarcaRevision } from './components/CorreccionCombustible.jsx'
 import { corregirControlCombustible, quitarRevisionCombustible, revisarControlCombustible } from './lib/correccionCombustible'
 import { MarcaVencimiento } from './components/DocumentoEstado.jsx'
@@ -399,6 +402,9 @@ export default function App({ usuario, onSesionCerrada }) {
               </div>
             </div>
           </header>
+          {!isCombustibleTaller && (
+            <AlarmaEsperaDescarga viajes={data.activos} onSelect={setSelectedViaje} onDone={() => fetchData()} />
+          )}
 
           <div className="px-4 py-6 sm:px-6 lg:px-8">
             <div className="relative mb-4 md:hidden">
@@ -1377,6 +1383,7 @@ function TripList({ title, viajes, onSelect, actions = null }) {
               ) : (
                 <p className="mt-0.5 truncate text-xs text-neutral-400">{tripLastReportSummary(viaje)}</p>
               )}
+              <RetrasoDescargaBadge viaje={viaje} className="mt-1" />
             </div>
             <div className="hidden text-right sm:block">
               <p className="text-sm font-medium">{ves(balance(viaje))}</p>
@@ -1393,11 +1400,12 @@ function TripList({ title, viajes, onSelect, actions = null }) {
 }
 
 function TripCard({ viaje, onSelect }) {
+  const ahora = useAhora()
   const progreso = getProgress(viaje)
   const ultimoReporte = viaje.reportes?.[0]
 
   return (
-    <button onClick={() => onSelect(viaje)} className="rounded-md border border-neutral-200 bg-white p-4 text-left transition hover:border-neutral-300 hover:shadow-sm">
+    <button onClick={() => onSelect(viaje)} className={`rounded-md border bg-white p-4 text-left transition hover:shadow-sm ${bordeRetrasoDescarga(viaje, ahora)}`}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-xs font-medium text-neutral-500">{formatTripUnits(viaje) || 'Sin placa'}</p>
@@ -1407,6 +1415,7 @@ function TripCard({ viaje, onSelect }) {
             <span className="truncate">Empresa: {companyName(viaje)}</span>
           </div>
           <p className="mt-1 truncate text-sm text-neutral-600">{viaje.chofer?.nombre || 'Sin chofer'}</p>
+          <RetrasoDescargaBadge viaje={viaje} className="mt-2" />
         </div>
         <span className="rounded-md bg-neutral-950 px-2 py-1 text-xs font-medium text-white">{formatStatus(viaje.estadoLogistico)}</span>
       </div>
@@ -4389,6 +4398,7 @@ function ViajeDrawer({ viaje, isAdmin, empresas, onClose, onDone }) {
                         {parada.llegadaAt && (
                           <p className="mt-1 text-xs font-medium text-neutral-600">Llego al sitio: {formatDate(parada.llegadaAt)}</p>
                         )}
+                        <EsperaDescargaParada parada={parada} />
                         {parada.inicioAt && (
                           <p className="mt-1 text-xs font-medium text-neutral-600">Empezo a {parada.tipo === 'DESCARGA' ? 'descargar' : 'cargar'}: {formatDate(parada.inicioAt)}</p>
                         )}
@@ -5835,6 +5845,13 @@ async function imageToDataUrl(src) {
     reader.onerror = reject
     reader.readAsDataURL(blob)
   })
+}
+
+// Borde de la tarjeta segun la espera en la descarga (2 h ambar, 4 h rojo).
+function bordeRetrasoDescarga(viaje, ahora) {
+  const retraso = retrasoDescargaDelViaje(viaje, ahora)
+  if (!retraso) return 'border-neutral-200 hover:border-neutral-300'
+  return retraso.nivel >= 2 ? 'border-2 border-red-500' : 'border-2 border-amber-400'
 }
 
 function playAlertSound() {

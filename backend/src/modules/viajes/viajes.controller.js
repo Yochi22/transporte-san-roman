@@ -102,6 +102,13 @@ const actualizarParada = async (req, res) => {
   return ok(res, parada, 'Estado de parada actualizado')
 }
 
+const apagarAlarmaEspera = async (req, res) => {
+  const parada = await service.apagarAlarmaEspera(req.params.id, req.params.paradaId, req.usuario.nombre || null)
+  // Asi la alarma deja de sonar tambien en los demas paneles abiertos.
+  req.app.get('io')?.emit('viaje_actualizado', { viajeId: req.params.id })
+  return ok(res, parada, 'Alarma apagada')
+}
+
 const marcarLlegadaParada = async (req, res) => {
   const parada = await service.marcarLlegadaParada(req.params.id, req.params.paradaId)
   return ok(res, parada, 'Llegada registrada')
@@ -169,6 +176,7 @@ module.exports = {
   marcarLlegadaParada,
   cerrar,
   enviarALiquidar,
+  apagarAlarmaEspera,
   listarPendientesLiquidacion,
   recargarViaticos,
   confirmarDocumentacion,
